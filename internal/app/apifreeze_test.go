@@ -43,7 +43,7 @@ func TestAppPublicTypesFrozen(t *testing.T) {
 		"PlanWarning":         {"code", "details", "message"},
 		"Diagnostics":         {"resolution", "timing", "warnings"},
 		"ResolveResult":       {"diagnostics", "endpoint", "network", "profile", "project", "server", "servers"},
-		"InvocationPlan":      {"arguments", "diagnostics", "endpoint", "method", "profile", "project", "rawResult", "server", "service", "timeoutMs", "warnings"},
+		"InvocationPlan":      {"arguments", "diagnostics", "endpoint", "method", "profile", "project", "rawResult", "serialization", "server", "service", "timeoutMs", "warnings"},
 		"InvocationExecution": {"code", "data", "error", "meta", "ok"},
 		"ExecutionError":      {"cause", "details", "message"},
 		"ProbeResult":         {"address", "diagnostics", "elapsedMs", "error", "meta", "profile", "project", "reachable", "server", "service", "timeoutMs"},

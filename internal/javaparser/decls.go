@@ -72,8 +72,9 @@ func isModifierKeyword(kw string) bool {
 	return false
 }
 
-// parseAnnotation 解析 @Name 或 @Name(...) 或 @a.b.Name(...);只记 Name,不解析 args。
-// Annotation 名段允许 contextual keyword(codex review #2)。
+// parseAnnotation 解析 @Name 或 @Name(...) 或 @a.b.Name(...)。参数列表按
+// element-value 语法解析;解析不了时回到 '(' 处整段 balanced skip 并标记 ArgsUnparsed。
+// Annotation 名段允许 contextual keyword。
 func parseAnnotation(c *cursor) (Annotation, error) {
 	startPos := c.pos()
 	if _, err := c.expect(TokenAt, "@"); err != nil {
@@ -90,12 +91,21 @@ func parseAnnotation(c *cursor) (Annotation, error) {
 		next := c.consume()
 		name += "." + next.Value
 	}
+	ann := Annotation{Name: name, Pos: startPos}
 	if c.peek().Kind == TokenLParen {
-		if err := c.skipBalanced(TokenLParen, TokenRParen); err != nil {
-			return Annotation{}, err
+		checkpoint := c.checkpoint()
+		args, err := parseAnnotationArgs(c)
+		if err != nil {
+			c.restore(checkpoint)
+			if err := c.skipBalanced(TokenLParen, TokenRParen); err != nil {
+				return Annotation{}, err
+			}
+			ann.ArgsUnparsed = true
+			return ann, nil
 		}
+		ann.Args = args
 	}
-	return Annotation{Name: name, Pos: startPos}, nil
+	return ann, nil
 }
 
 // parseTypeDecl 解析一个顶层或嵌套 type declaration。

@@ -354,7 +354,12 @@ func TestPlanExplicitPrimitiveArgumentsSkipSchema(t *testing.T) {
 	if len(plan.Arguments) != 1 || plan.Arguments[0].JavaType != "java.lang.String" {
 		t.Fatalf("arguments = %#v", plan.Arguments)
 	}
-	if len(plan.Warnings) != 0 {
+	// The unreadable workspace does not block the call; it only means the
+	// publish declarations could not be read, so the default format is used.
+	if plan.Serialization.Format != "hessian2" || plan.Serialization.Source != SerializationSourceDefault {
+		t.Fatalf("serialization = %#v", plan.Serialization)
+	}
+	if len(plan.Warnings) != 1 || plan.Warnings[0].Code != WarnDeclarationUnavailable {
 		t.Fatalf("warnings = %#v", plan.Warnings)
 	}
 }

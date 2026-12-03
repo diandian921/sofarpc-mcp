@@ -39,7 +39,8 @@ func adaptCompilationUnit(cu *javaparser.CompilationUnit, sourcePath string, bod
 		return nil, nil
 	}
 	pkg := cu.Package.Name
-	imports := extractImports(cu.Imports, topLevelFQNs)
+	resolver := newSourceResolver(cu, topLevelFQNs)
+	imports := resolver.imports
 	sourceHash := computeSourceHash(body)
 
 	// service type:优先找第一个 interface;无则取第一个顶层 type(对齐既有
@@ -53,7 +54,7 @@ func adaptCompilationUnit(cu *javaparser.CompilationUnit, sourcePath string, bod
 	out := map[string]TypeSchema{}
 
 	// 顶层 + 嵌套全部产 TypeSchema(真实 FQN 主键 + 短名别名)
-	emitTypeSchemas(cu.Types, pkg, pkg, sourcePath, imports, out)
+	emitTypeSchemas(cu.Types, pkg, pkg, sourcePath, resolver, out)
 
 	// 没有显式 service type schema 时补一个(对齐既有 parseTypes 末尾的兜底)
 	if _, ok := out[fqn]; !ok {
@@ -62,7 +63,7 @@ func adaptCompilationUnit(cu *javaparser.CompilationUnit, sourcePath string, bod
 
 	// methods 只在 service 是 interface 时生成(对齐既有 parseJavaFile 行为)
 	var methods []Method
-	if service.Kind == javaparser.TypeKindInterface {
+	if indexedInterface(cu) == fqn {
 		methods = emitMethods(service, pkg, fqn, sourcePath, sourceHash, imports, prefixes)
 	}
 	return methods, out
@@ -160,6 +161,20 @@ func typeRefToString(t javaparser.TypeRef) string {
 	return t.String()
 }
 
+// indexedInterface returns the FQN under which adaptCompilationUnit emits
+// methods for cu, or "" when it emits none: only the service type picked by
+// pickServiceType, and only when it is an interface.
+func indexedInterface(cu *javaparser.CompilationUnit) string {
+	if cu == nil || cu.Package == nil {
+		return ""
+	}
+	service := pickServiceType(cu.Types)
+	if service == nil || service.Kind != javaparser.TypeKindInterface {
+		return ""
+	}
+	return cu.Package.Name + "." + service.Name
+}
+
 // pickServiceType 找 service candidate(对齐老 serviceTypeKind 全文 regex 行为):
 //  1. 顶层 interface 优先
 //  2. 没顶层 interface 时,**递归 NestedTypes 找第一个 interface**(老 typeKindRE 全文扫
@@ -211,12 +226,12 @@ func findNestedInterface(types []javaparser.TypeDecl) *javaparser.TypeDecl {
 // 注意:`TypeSchema.Type` 仍保持短名形态(`pkg.Name`),不改 Describe 输出契约、
 // packageFromType 推导与 wire class 名——本次只修索引解析(键),不动类型身份(字段)。
 // enclosingFQN 是外层类型链的 FQN(顶层调用传 pkg)。
-func emitTypeSchemas(types []javaparser.TypeDecl, enclosingFQN, pkg, sourcePath string, imports map[string]string, out map[string]TypeSchema) {
+func emitTypeSchemas(types []javaparser.TypeDecl, enclosingFQN, pkg, sourcePath string, resolver sourceResolver, out map[string]TypeSchema) {
 	for _, t := range types {
 		// annotation declaration 不产 TypeSchema(老 parser 用 typeKindRE 不匹配 @interface,跟齐)
 		if t.Kind == javaparser.TypeKindAnnotation {
 			if len(t.NestedTypes) > 0 {
-				emitTypeSchemas(t.NestedTypes, enclosingFQN+"."+t.Name, pkg, sourcePath, imports, out)
+				emitTypeSchemas(t.NestedTypes, enclosingFQN+"."+t.Name, pkg, sourcePath, resolver, out)
 			}
 			continue
 		}
@@ -226,9 +241,13 @@ func emitTypeSchemas(types []javaparser.TypeDecl, enclosingFQN, pkg, sourcePath 
 			Type:       shortFQN,
 			Kind:       typeKindName(t.Kind),
 			SourceFile: sourcePath,
-			Imports:    imports,
+			Imports:    resolver.imports,
 			TypeParams: typeParamNames(t.TypeParams),
 			Extends:    extendsRefs(t.Extends),
+		}
+		if t.Kind != javaparser.TypeKindInterface {
+			traits := buildTypeTraits(&t, resolver)
+			schema.Traits = &traits
 		}
 		switch t.Kind {
 		case javaparser.TypeKindEnum:
@@ -256,7 +275,7 @@ func emitTypeSchemas(types []javaparser.TypeDecl, enclosingFQN, pkg, sourcePath 
 			}
 		}
 		if len(t.NestedTypes) > 0 {
-			emitTypeSchemas(t.NestedTypes, realFQN, pkg, sourcePath, imports, out)
+			emitTypeSchemas(t.NestedTypes, realFQN, pkg, sourcePath, resolver, out)
 		}
 	}
 }

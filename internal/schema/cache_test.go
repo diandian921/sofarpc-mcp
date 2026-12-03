@@ -97,8 +97,8 @@ public interface RecoverFacade {
 	if err != nil {
 		t.Fatalf("readCache: %v", err)
 	}
-	if reread.SchemaVersion != "7" {
-		t.Fatalf("rewritten cache version = %q, want 7", reread.SchemaVersion)
+	if reread.SchemaVersion != indexCacheVersion {
+		t.Fatalf("rewritten cache version = %q, want %s", reread.SchemaVersion, indexCacheVersion)
 	}
 }
 

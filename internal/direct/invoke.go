@@ -27,6 +27,7 @@ const (
 	cmdRPCResponse uint16 = 2
 	cmdVersion     byte   = 1
 	codecHessian2  byte   = 1
+	codecJSON      byte   = 12
 	statusSuccess  uint16 = 0
 
 	requestHeaderLen  = 22
@@ -47,24 +48,43 @@ func init() {
 	requestID.Store(uint32(time.Now().UnixNano()))
 }
 
-// Request is the pure-Go direct invoke surface.
+// Wire formats a Request can use.
+const (
+	SerializationHessian2 = "hessian2"
+	SerializationJSON     = "json"
+)
+
+// Request is the pure-Go direct invoke surface. Serialization selects the wire
+// format; empty means Hessian2. Hessian2 encodes Args (typed values) against
+// ArgTypes; JSON encodes JSONArgs (plain JSON values in signature order).
 type Request struct {
-	Address     string
-	Service     string
-	Method      string
-	ArgTypes    []string
-	Args        []interface{}
-	Timeout     time.Duration
-	Version     string
-	UniqueID    string
-	AppName     string
-	Attachments map[string]string
+	Address       string
+	Service       string
+	Method        string
+	ArgTypes      []string
+	Args          []interface{}
+	JSONArgs      []interface{}
+	Serialization string
+	Timeout       time.Duration
+	Version       string
+	UniqueID      string
+	AppName       string
+	Attachments   map[string]string
 }
 
+// Outcome reports one invocation. RequestID and WriteAttempted are set on every
+// return after the frame is built, including failures: WriteAttempted false
+// means no byte of the request can have reached the server. ResponseCodec is
+// the codec of the response frame, zero when none was read. TraceID is the
+// SOFATracer id sent with a JSON request.
 type Outcome struct {
-	AppResponse interface{}
-	Elapsed     time.Duration
-	Diagnostics map[string]interface{}
+	AppResponse    interface{}
+	Elapsed        time.Duration
+	Diagnostics    map[string]interface{}
+	RequestID      uint32
+	WriteAttempted bool
+	ResponseCodec  byte
+	TraceID        string
 }
 
 type RemoteError struct {
@@ -97,7 +117,9 @@ func (e *ConnectError) Unwrap() error {
 	return e.Err
 }
 
-// Invoke sends one SOFARPC generic invocation over direct BOLT + Hessian2.
+// Invoke sends one SOFARPC invocation over direct BOLT: a Hessian2 generic
+// invocation, or a plain JSON invocation when req.Serialization is JSON. The
+// request is written at most once; no failure leads to a resend.
 func Invoke(ctx context.Context, req Request) (Outcome, error) {
 	if err := validateRequest(req); err != nil {
 		return Outcome{}, err
@@ -112,46 +134,68 @@ func Invoke(ctx context.Context, req Request) (Outcome, error) {
 	}
 
 	id := nextRequestID()
-	content, targetService, err := buildRequestContent(req)
-	if err != nil {
-		return Outcome{}, err
+	targetService := targetServiceName(req.Service, req.Version, req.UniqueID)
+	out := Outcome{RequestID: id}
+	var frame []byte
+	var err error
+	acceptedCodecs := []byte{codecHessian2}
+	if req.Serialization == SerializationJSON {
+		out.TraceID = newTraceID()
+		frame, err = buildJSONFrame(id, req, targetService, out.TraceID)
+		// Exception frames built by BOLT itself carry the server's default codec 1.
+		acceptedCodecs = []byte{codecHessian2, codecJSON}
+	} else {
+		frame, err = buildHessianFrame(id, req)
 	}
-	frame, err := encodeBoltRequest(id, req.Timeout, requestHeader(req.Method, targetService, req.AppName), content)
 	if err != nil {
 		return Outcome{}, err
 	}
 
 	addr := normalizeAddress(req.Address)
 	start := time.Now()
-	resp, err := roundTrip(ctx, addr, frame)
-	elapsed := time.Since(start)
+	resp, attempted, err := roundTrip(ctx, addr, frame, acceptedCodecs)
+	out.Elapsed = time.Since(start)
+	out.WriteAttempted = attempted
 	if err != nil {
-		return Outcome{Elapsed: elapsed}, err
+		return out, err
 	}
+	out.ResponseCodec = resp.Codec
+	out.Diagnostics = responseDiagnostics(resp, targetService, id)
 	if resp.RequestID != id {
-		return Outcome{Elapsed: elapsed, Diagnostics: responseDiagnostics(resp, targetService, id)},
-			fmt.Errorf("response request id %d does not match request id %d", resp.RequestID, id)
+		return out, fmt.Errorf("response request id %d does not match request id %d", resp.RequestID, id)
 	}
 	if resp.Status != statusSuccess {
-		return Outcome{Elapsed: elapsed, Diagnostics: responseDiagnostics(resp, targetService, id)},
-			&RemoteError{Message: fmt.Sprintf("BOLT response status %d (%s)", resp.Status, resp.Class)}
+		return out, &RemoteError{Message: fmt.Sprintf("BOLT response status %d (%s)", resp.Status, resp.Class)}
+	}
+	if req.Serialization == SerializationJSON {
+		value, err := decodeJSONResponse(resp)
+		if err != nil {
+			return out, err
+		}
+		out.AppResponse = value
+		return out, nil
 	}
 	decoded, err := decodeSofaResponse(resp.Content)
 	if err != nil {
-		return Outcome{Elapsed: elapsed, Diagnostics: responseDiagnostics(resp, targetService, id)}, err
+		return out, err
 	}
 	if decoded.IsError || strings.TrimSpace(decoded.ErrorMsg) != "" {
 		msg := strings.TrimSpace(decoded.ErrorMsg)
 		if msg == "" {
 			msg = "remote response flagged isError=true"
 		}
-		return Outcome{Elapsed: elapsed, Diagnostics: responseDiagnostics(resp, targetService, id)}, &RemoteError{Message: msg}
+		return out, &RemoteError{Message: msg}
 	}
-	return Outcome{
-		AppResponse: decoded.AppResponse,
-		Elapsed:     elapsed,
-		Diagnostics: responseDiagnostics(resp, targetService, id),
-	}, nil
+	out.AppResponse = decoded.AppResponse
+	return out, nil
+}
+
+func buildHessianFrame(id uint32, req Request) ([]byte, error) {
+	content, targetService, err := buildRequestContent(req)
+	if err != nil {
+		return nil, err
+	}
+	return encodeBoltRequest(id, req.Timeout, requestHeader(req.Method, targetService, req.AppName), content)
 }
 
 func validateRequest(req Request) error {
@@ -163,6 +207,15 @@ func validateRequest(req Request) error {
 	}
 	if strings.TrimSpace(req.Method) == "" {
 		return fmt.Errorf("method is required")
+	}
+	if req.Serialization == SerializationJSON {
+		if len(req.ArgTypes) != len(req.JSONArgs) {
+			return fmt.Errorf("argTypes length (%d) does not match JSON args length (%d)", len(req.ArgTypes), len(req.JSONArgs))
+		}
+		return nil
+	}
+	if req.Serialization != "" && req.Serialization != SerializationHessian2 {
+		return fmt.Errorf("unsupported serialization %q", req.Serialization)
 	}
 	if len(req.ArgTypes) != len(req.Args) {
 		return fmt.Errorf("argTypes length (%d) does not match args length (%d)", len(req.ArgTypes), len(req.Args))
@@ -249,6 +302,10 @@ func requestHeader(method, targetService, appName string) map[string]string {
 }
 
 func encodeBoltRequest(id uint32, timeout time.Duration, headers map[string]string, content []byte) ([]byte, error) {
+	return encodeBoltFrame(id, codecHessian2, timeout, headers, content)
+}
+
+func encodeBoltFrame(id uint32, codec byte, timeout time.Duration, headers map[string]string, content []byte) ([]byte, error) {
 	headerBytes := encodeSimpleMap(headers)
 	classBytes := []byte(requestClass)
 	// The BOLT frame stores class/header lengths as uint16 and content length as
@@ -269,7 +326,7 @@ func encodeBoltRequest(id uint32, timeout time.Duration, headers map[string]stri
 	binary.BigEndian.PutUint16(frame[2:4], cmdRPCRequest)
 	frame[4] = cmdVersion
 	binary.BigEndian.PutUint32(frame[5:9], id)
-	frame[9] = codecHessian2
+	frame[9] = codec
 	binary.BigEndian.PutUint32(frame[10:14], uint32(timeout/time.Millisecond))
 	binary.BigEndian.PutUint16(frame[14:16], uint16(len(classBytes)))
 	binary.BigEndian.PutUint16(frame[16:18], uint16(len(headerBytes)))
@@ -283,11 +340,14 @@ func encodeBoltRequest(id uint32, timeout time.Duration, headers map[string]stri
 	return frame, nil
 }
 
-func roundTrip(ctx context.Context, addr string, frame []byte) (boltResponse, error) {
+// roundTrip writes frame once and reads one response frame. The returned bool
+// reports whether the write was attempted: false only when failing before the
+// first write (dial, deadline setup, or cancellation noticed before writing).
+func roundTrip(ctx context.Context, addr string, frame []byte, acceptedCodecs []byte) (boltResponse, bool, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return boltResponse{}, &ConnectError{Address: addr, Err: err}
+		return boltResponse{}, false, &ConnectError{Address: addr, Err: err}
 	}
 	defer conn.Close()
 	done := make(chan struct{})
@@ -301,22 +361,25 @@ func roundTrip(ctx context.Context, addr string, frame []byte) (boltResponse, er
 	defer close(done)
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := conn.SetDeadline(deadline); err != nil {
-			return boltResponse{}, err
+			return boltResponse{}, false, err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return boltResponse{}, false, err
 	}
 	if _, err := conn.Write(frame); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return boltResponse{}, ctxErr
+			return boltResponse{}, true, ctxErr
 		}
-		return boltResponse{}, fmt.Errorf("write request: %w", err)
+		return boltResponse{}, true, fmt.Errorf("write request: %w", err)
 	}
-	resp, err := readBoltResponse(conn)
+	resp, err := readBoltFrame(conn, acceptedCodecs)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return boltResponse{}, ctxErr
+			return boltResponse{}, true, ctxErr
 		}
 	}
-	return resp, err
+	return resp, true, err
 }
 
 type boltResponse struct {
@@ -324,11 +387,14 @@ type boltResponse struct {
 	Status    uint16
 	Class     string
 	Headers   map[string]string
+	RawHeader []byte
 	Content   []byte
 	Codec     byte
 }
 
-func readBoltResponse(r io.Reader) (boltResponse, error) {
+// readBoltFrame reads one bounded response frame whose codec is one of
+// acceptedCodecs. Header bytes are kept raw so a caller can parse them strictly.
+func readBoltFrame(r io.Reader, acceptedCodecs []byte) (boltResponse, error) {
 	fixed := make([]byte, responseHeaderLen)
 	if _, err := io.ReadFull(r, fixed); err != nil {
 		return boltResponse{}, fmt.Errorf("read response header: %w", err)
@@ -339,7 +405,7 @@ func readBoltResponse(r io.Reader) (boltResponse, error) {
 	if binary.BigEndian.Uint16(fixed[2:4]) != cmdRPCResponse || fixed[4] != cmdVersion {
 		return boltResponse{}, fmt.Errorf("unexpected BOLT response command")
 	}
-	if fixed[9] != codecHessian2 {
+	if !containsCodec(acceptedCodecs, fixed[9]) {
 		return boltResponse{}, fmt.Errorf("unsupported BOLT response codec %d", fixed[9])
 	}
 	classLen := int(binary.BigEndian.Uint16(fixed[12:14]))
@@ -360,9 +426,19 @@ func readBoltResponse(r io.Reader) (boltResponse, error) {
 		Status:    binary.BigEndian.Uint16(fixed[10:12]),
 		Class:     string(body[:classLen]),
 		Headers:   decodeSimpleMap(body[headerStart:contentStart]),
+		RawHeader: append([]byte(nil), body[headerStart:contentStart]...),
 		Content:   append([]byte(nil), body[contentStart:]...),
 		Codec:     fixed[9],
 	}, nil
+}
+
+func containsCodec(codecs []byte, codec byte) bool {
+	for _, c := range codecs {
+		if c == codec {
+			return true
+		}
+	}
+	return false
 }
 
 func encodeSimpleMap(values map[string]string) []byte {
@@ -433,6 +509,8 @@ var boltHeaderOrder = []string{
 	"type",
 	"generic.revise",
 	"sofa_head_target_app",
+	traceIDHeader,
+	rpcIDHeader,
 }
 
 func orderedHeaderKeys(values map[string]string) []string {
@@ -445,12 +523,7 @@ func orderedHeaderKeys(values map[string]string) []string {
 			seen[k] = true
 		}
 	}
-	for k := range values {
-		if !seen[k] {
-			out = append(out, k)
-		}
-	}
-	return out
+	return append(out, sortedExtraKeys(values, seen)...)
 }
 
 func normalizeAddress(address string) string {

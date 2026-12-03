@@ -176,11 +176,57 @@ func (t TypeRef) String() string {
 	return b.String()
 }
 
-// Annotation 只记 marker 名(simple 或 qualified),不存 argument。
-// 比如 `@RequestMapping(value = "/x")` → {Name:"RequestMapping"}。
+// Annotation records the annotation name (simple or qualified) and, when the
+// argument list is well-formed element-value syntax, its elements. Callers that
+// only need the marker name read Name. Args stays nil when there are no
+// arguments or they could not be parsed; ArgsUnparsed marks the latter.
 type Annotation struct {
-	Name string
-	Pos  Position
+	Name         string
+	Pos          Position
+	ArgsUnparsed bool                `json:"ArgsUnparsed,omitempty"`
+	Args         []AnnotationElement `json:"Args,omitempty"`
+}
+
+// AnnotationElement is one `name = value` pair. A single unnamed value is
+// recorded under the name "value", as Java defines.
+type AnnotationElement struct {
+	Name  string
+	Value AnnotationValue
+}
+
+// AnnotationValueKind classifies an element value by its source form.
+type AnnotationValueKind int
+
+const (
+	// AnnotationValueExpr is any form not listed below (constant references,
+	// non-string literals, operators); Text holds the raw tokens joined by spaces.
+	AnnotationValueExpr AnnotationValueKind = iota
+	// AnnotationValueString is a single string literal; Text is its unescaped value.
+	AnnotationValueString
+	// AnnotationValueClass is a class literal `X.class`; Text is the type as written.
+	AnnotationValueClass
+	// AnnotationValueAnnotation is a nested annotation.
+	AnnotationValueAnnotation
+	// AnnotationValueArray is `{v1, v2}`; Items holds the values.
+	AnnotationValueArray
+)
+
+// AnnotationValue is one element value.
+type AnnotationValue struct {
+	Kind       AnnotationValueKind
+	Text       string            `json:"Text,omitempty"`
+	Annotation *Annotation       `json:"Annotation,omitempty"`
+	Items      []AnnotationValue `json:"Items,omitempty"`
+}
+
+// Element returns the value of the named element and whether it is present.
+func (a Annotation) Element(name string) (AnnotationValue, bool) {
+	for _, e := range a.Args {
+		if e.Name == name {
+			return e.Value, true
+		}
+	}
+	return AnnotationValue{}, false
 }
 
 // MethodDecl 方法 / 构造器声明。

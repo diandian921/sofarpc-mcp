@@ -118,7 +118,7 @@ The MCP surface is intentionally small and workflow-oriented:
 - `sofarpc_probe`: probe TCP reachability for a configured server or explicit address.
 - `sofarpc_describe`: search local Java source or describe a service/method schema.
 - `sofarpc_invoke_plan`: resolve and validate an invocation (endpoint, argument types) without sending a request.
-- `sofarpc_invoke`: invoke a method over direct BOLT/Hessian2.
+- `sofarpc_invoke`: invoke a method over direct BOLT. The wire format follows the service's local `@SofaService` declaration (see [JSON services](#json-services)).
 - `sofarpc_doctor`: run structured diagnostics for config, source schema, and invoke prerequisites.
 
 The four config-write tools are not registered when the server is started with `--disable-config-write`.
@@ -246,6 +246,25 @@ Known limits:
 - `java.util.Date` request values must be epoch millis numbers; date/time strings are rejected during planning to avoid timezone ambiguity.
 - Go request encoding for enum payloads without source schema and provider-specific Hessian extensions needs more compatibility work before relying on them broadly. Schema-known enum parameters and DTO fields are covered by Hessian oracle tests.
 - Hessian2 map keys become strings during decoding, so both `result` and `rawResult` use string keys. Keys that stringify to the same value can collide.
+
+### JSON services
+
+A SOFARPC server decodes each request with the codec named in the request frame; the `serializeType` on `@SofaService` tells consumers which codec to use. sofarpc follows that declaration from the configured project's source, so callers never choose a format:
+
+| Local declaration for the interface | Format sent |
+|---|---|
+| `bindingType = "bolt", serializeType = "json"`, and the method passes JSON admission | JSON (codec 12) |
+| `serializeType = "hessian"` or `"hessian2"` | Hessian2 |
+| no declaration, or a BOLT binding without `serializeType` | Hessian2 (unchanged behavior) |
+| json declared but the method fails admission, or the declaration conflicts, uses a constant, a `uniqueId` or an unsupported format | Hessian2, with a warning naming the declaration and the reason |
+
+Only `@SofaService` written directly on a concrete class is read; XML publishing, inherited annotations and `@Bean` factory methods are not. `sofarpc_describe` shows the matched declaration (`description.publish`), `sofarpc_invoke_plan` shows `serializeType`, `serializeTypeSource` and, for JSON, the exact `jsonBody`, and every invoke result carries `meta.serialization`.
+
+JSON dispatches by method name and binds arguments to the declared generic types, so a method is sent as JSON only when it is the only method of that name on the interface and its parent interfaces, does not return `void`, and every argument type binds without guessing. `Object`, `Serializable`, raw collections, wildcards, type variables, abstract or interface DTOs, DTOs whose parent classes have no local source, and Jackson annotations that change binding all keep the method on Hessian2. Field names are sent as written; the target Jackson mapper also coerces mismatched scalars (for example a fraction into an integer), so check `jsonBody` first. It reads a number with a fraction or exponent as a double, so a decimal beyond about 15 significant digits arrives rounded; send such `BigDecimal` values as strings, for example `"12345678.12345678"`.
+
+JSON results are the plain business JSON tree: numbers keep full precision and keys such as `fields` or `items` are not rewritten. A remote error keeps only its message.
+
+Any failure after the request may have been written reports `error.details.executionState = "unknown"` and `retrySafe = false` for both formats; sofarpc never resends, and the call should not be repeated before checking server-side records (`error.details.boltRequestId`, `meta.serialization.traceId`).
 
 ## Security Boundaries
 

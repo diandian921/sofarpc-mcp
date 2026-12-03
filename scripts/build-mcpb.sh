@@ -56,11 +56,11 @@ write_manifest() {
   "name": "sofarpc-mcp",
   "display_name": "SofaRPC Direct Invoker",
   "version": "${MCPB_VERSION}",
-  "description": "MCP-first SofaRPC test toolkit: direct BOLT/Hessian2 generic invocation plus config, resolve, probe, describe, and diagnostics. Pure Go, no Java runtime.",
+  "description": "MCP-first SofaRPC test toolkit: direct BOLT invocation (Hessian2, or JSON when the service declares it) plus config, resolve, probe, describe, and diagnostics. Pure Go, no Java runtime.",
   "author": { "name": "diandian921", "url": "https://github.com/diandian921/sofarpc-mcp" },
   "repository": { "type": "git", "url": "https://github.com/diandian921/sofarpc-mcp" },
   "homepage": "https://github.com/diandian921/sofarpc-mcp",
-  "keywords": ["sofarpc", "bolt", "hessian2", "rpc", "java", "mcp"],
+  "keywords": ["sofarpc", "bolt", "hessian2", "json", "rpc", "java", "mcp"],
   "server": {
     "type": "binary",
     "entry_point": "server/${binary_name}",
@@ -80,7 +80,7 @@ write_manifest() {
     { "name": "sofarpc_probe", "description": "Probe TCP reachability for a server or explicit address." },
     { "name": "sofarpc_describe", "description": "Search local Java source or describe methods and DTO fields for a service FQN." },
     { "name": "sofarpc_invoke_plan", "description": "Validate an invocation (endpoint, argument types) without sending a request." },
-    { "name": "sofarpc_invoke", "description": "Invoke a SofaRPC method over direct BOLT/Hessian2." },
+    { "name": "sofarpc_invoke", "description": "Invoke a SofaRPC method over direct BOLT; Hessian2, or JSON when the service declares it." },
     { "name": "sofarpc_doctor", "description": "Run structured diagnostics for config, source schema, and invoke prerequisites." }
   ],
   "compatibility": {
@@ -97,7 +97,7 @@ write_readme() {
 
 MCP-first SofaRPC test toolkit. One self-contained Go binary speaks the MCP
 stdio protocol (official `modelcontextprotocol/go-sdk`) and invokes SofaRPC
-services directly over BOLT/Hessian2 — no Java process or sidecar.
+services directly over BOLT (Hessian2, or JSON when the service declares it) — no Java process or sidecar.
 
 After installing, add a server with the `sofarpc_config_save_server` tool, then
 use `sofarpc_resolve` / `sofarpc_probe` / `sofarpc_describe` / `sofarpc_invoke`.

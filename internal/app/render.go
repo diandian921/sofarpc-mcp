@@ -82,14 +82,33 @@ var adviceByCode = map[string]recoveryAdvice{
 
 // adviceFor resolves the recovery advice for a failure: a DomainError kind, when
 // present, refines it; otherwise the stable code decides. The zero value (no
-// nextTool, no recovery) means there is no specific guidance.
+// nextTool, no recovery) means there is no specific guidance. When the request
+// may already have reached the server, the advice warns against resending.
 func adviceFor(code string, details map[string]interface{}) recoveryAdvice {
 	if kind, _ := details["kind"].(string); kind != "" {
 		if advice, ok := adviceByKind[ErrorKind(kind)]; ok {
 			return advice
 		}
 	}
-	return adviceByCode[code]
+	advice := adviceByCode[code]
+	if state, _ := details["executionState"].(string); state == ExecutionStateUnknown {
+		advice = unknownExecutionAdvice(code, advice)
+	}
+	return advice
+}
+
+const unknownExecutionWarning = "The request may have reached the server and the business method may have run: do not re-send it automatically; check server-side logs or business records first (details.boltRequestId, meta.serialization.traceId)."
+
+func unknownExecutionAdvice(code string, advice recoveryAdvice) recoveryAdvice {
+	if code == CodeCanceled {
+		return recoveryAdvice{recovery: "The call was canceled after the request was written. " + unknownExecutionWarning}
+	}
+	if advice.recovery == "" {
+		advice.recovery = unknownExecutionWarning
+		return advice
+	}
+	advice.recovery = unknownExecutionWarning + " " + advice.recovery
+	return advice
 }
 
 // nextToolFor maps a stable failure code (refined by DomainError kind when

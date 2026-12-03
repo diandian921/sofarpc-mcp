@@ -36,7 +36,7 @@ func OracleEncodeBoltRequest(id uint32, timeout time.Duration, headers map[strin
 }
 
 func OracleReadBoltResponse(r io.Reader) (OracleBoltResponse, error) {
-	return readBoltResponse(r)
+	return readBoltFrame(r, []byte{codecHessian2})
 }
 
 func OracleEncodeSimpleMap(values map[string]string) []byte {

@@ -100,7 +100,7 @@ MCP 暴露面刻意保持小而面向工作流：
 - `sofarpc_probe`：探测已配置 server 或显式地址的 TCP 可达性。
 - `sofarpc_describe`：搜索本地 Java 源码，或描述 service/method schema。
 - `sofarpc_invoke_plan`：解析并校验一次调用（endpoint、参数类型），不发送请求。
-- `sofarpc_invoke`：通过 direct BOLT/Hessian2 调用方法。
+- `sofarpc_invoke`：通过 direct BOLT 调用方法，序列化格式跟随服务本地的 `@SofaService` 声明（见 [JSON 服务](#json-服务)）。
 - `sofarpc_doctor`：对 config、source schema 和 invoke 前置条件运行结构化诊断。
 
 当 server 以 `--disable-config-write` 启动时，四个写配置工具不会注册。
@@ -223,6 +223,25 @@ Schema cache 存储在 `~/.sofarpc/cache/schema/` 下，并通过源码内容 fi
 - `java.util.Date` 请求值必须是 epoch millis 数字；日期/时间字符串会在 plan 阶段被拒绝，避免时区歧义。
 - 缺少 source schema 的 enum payload，以及 provider-specific Hessian extensions 的 Go 请求编码，在广泛依赖前还需要更多兼容性工作。Schema 已知的 enum 参数和 DTO field 已覆盖 Hessian oracle tests。
 - Hessian2 Map 的键在解码阶段转为字符串，`result` 和 `rawResult` 都使用字符串键。不同键转换为相同字符串时可能发生覆盖。
+
+### JSON 服务
+
+SOFARPC 服务端按请求帧里的编号选择解码器；`@SofaService` 上的 `serializeType` 是告诉消费方该用哪种格式。sofarpc 从已配置工程的源码里读这份声明并跟随它，调用方不能自己指定：
+
+| 接口的本地声明 | 发送格式 |
+|---|---|
+| `bindingType = "bolt", serializeType = "json"`，且方法通过 JSON 准入 | JSON（编号 12） |
+| `serializeType = "hessian"` 或 `"hessian2"` | Hessian2 |
+| 没有声明，或 BOLT 绑定没写 `serializeType` | Hessian2（与原来一致） |
+| 声明了 json 但方法未通过准入，或声明冲突、用了常量、带 `uniqueId`、格式不支持 | Hessian2，并附提示说明声明位置和原因 |
+
+只读取直接写在具体实现类上的 `@SofaService`；XML 发布、继承来的注解、`@Bean` 工厂方法都不读。`sofarpc_describe` 会显示匹配到的声明（`description.publish`），`sofarpc_invoke_plan` 显示 `serializeType`、`serializeTypeSource`，JSON 时还给出将发送的 `jsonBody`，每次调用结果都带 `meta.serialization`。
+
+JSON 按方法名分派，并按声明的泛型类型绑定参数，所以只有满足以下条件的方法才会用 JSON：在接口及其父接口里只有这一个同名方法、返回值不是 `void`、每个参数类型都能确定地绑定。`Object`、`Serializable`、裸集合、通配符、类型变量、抽象类或接口类型的 DTO、父类没有本地源码的 DTO、会改变绑定方式的 Jackson 注解，都会让方法继续走 Hessian2。字段名按调用方写的原样发送；服务端 Jackson 默认还会对类型不符的值做宽松转换（比如小数给整数会被截断），发送前请核对 `jsonBody`。带小数点或指数的数字会先按双精度浮点数读取，超过约 15 位有效数字会被四舍五入，这类 `BigDecimal` 值请按字符串发送，例如 `"12345678.12345678"`。
+
+JSON 结果就是业务 JSON 原样：数字保持完整精度，`fields`、`items` 这类键不会被改写。远端报错时只保留错误消息。
+
+两种格式下，只要请求可能已经写出后失败，`error.details.executionState` 都是 `"unknown"`、`retrySafe` 为 `false`；sofarpc 不会自动重发，重新调用前请先核对服务端记录（`error.details.boltRequestId`、`meta.serialization.traceId`）。
 
 ## 安全边界
 

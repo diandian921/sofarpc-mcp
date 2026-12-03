@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/diandian921/sofarpc-mcp/internal/appconfig"
+	"github.com/diandian921/sofarpc-mcp/internal/direct"
 	"github.com/diandian921/sofarpc-mcp/internal/javavalue"
 	"github.com/diandian921/sofarpc-mcp/internal/presentation"
 	"github.com/diandian921/sofarpc-mcp/internal/schema"
@@ -171,20 +172,24 @@ type InvocationInput struct {
 }
 
 type InvocationPlan struct {
-	Project     ProjectRef               `json:"project"`
-	Profile     string                   `json:"profile,omitempty"`
-	Server      string                   `json:"server"`
-	Endpoint    Endpoint                 `json:"endpoint"`
-	Service     string                   `json:"service"`
-	Method      MethodSignature          `json:"method"`
-	Arguments   []javavalue.TypedValue   `json:"arguments"`
-	Timeout     time.Duration            `json:"-"`
-	TimeoutMS   int                      `json:"timeoutMs"`
-	RawResult   bool                     `json:"rawResult,omitempty"`
-	Warnings    []PlanWarning            `json:"warnings,omitempty"`
-	Diagnostics Diagnostics              `json:"diagnostics,omitempty"`
-	Assertions  []presentation.Assertion `json:"-"`
-	ResultPath  string                   `json:"-"`
+	Project   ProjectRef             `json:"project"`
+	Profile   string                 `json:"profile,omitempty"`
+	Server    string                 `json:"server"`
+	Endpoint  Endpoint               `json:"endpoint"`
+	Service   string                 `json:"service"`
+	Method    MethodSignature        `json:"method"`
+	Arguments []javavalue.TypedValue `json:"arguments"`
+	// JSONArguments are the caller's plain JSON values in signature order, set
+	// only when Serialization selects JSON.
+	JSONArguments []interface{}            `json:"-"`
+	Serialization SerializationChoice      `json:"serialization"`
+	Timeout       time.Duration            `json:"-"`
+	TimeoutMS     int                      `json:"timeoutMs"`
+	RawResult     bool                     `json:"rawResult,omitempty"`
+	Warnings      []PlanWarning            `json:"warnings,omitempty"`
+	Diagnostics   Diagnostics              `json:"diagnostics,omitempty"`
+	Assertions    []presentation.Assertion `json:"-"`
+	ResultPath    string                   `json:"-"`
 }
 
 type InvocationExecution struct {
@@ -214,20 +219,29 @@ func (p InvocationPlan) Display() map[string]interface{} {
 	for i, arg := range p.Arguments {
 		args[i] = arg.Display()
 	}
-	return map[string]interface{}{
-		"server":           p.Server,
-		"project":          p.Project.Name,
-		"profile":          p.Profile,
-		"projectInfo":      p.Project.Info,
-		"endpoint":         p.Endpoint,
-		"service":          p.Service,
-		"method":           p.Method.Name,
-		"paramTypes":       p.Method.ParamTypes,
-		"argTypes":         p.Method.ParamTypes,
-		"orderedArguments": args,
-		"timeoutMs":        p.TimeoutMS,
-		"rawResult":        p.RawResult,
-		"warnings":         p.Warnings,
-		"diagnostics":      p.Diagnostics,
+	display := map[string]interface{}{
+		"server":              p.Server,
+		"project":             p.Project.Name,
+		"profile":             p.Profile,
+		"projectInfo":         p.Project.Info,
+		"endpoint":            p.Endpoint,
+		"service":             p.Service,
+		"method":              p.Method.Name,
+		"paramTypes":          p.Method.ParamTypes,
+		"argTypes":            p.Method.ParamTypes,
+		"orderedArguments":    args,
+		"timeoutMs":           p.TimeoutMS,
+		"rawResult":           p.RawResult,
+		"warnings":            p.Warnings,
+		"diagnostics":         p.Diagnostics,
+		"serializeType":       p.Serialization.Format,
+		"serializeTypeSource": p.Serialization.Source,
+		"serialization":       p.Serialization,
 	}
+	if p.Serialization.IsJSON() {
+		if body, err := direct.EncodeJSONArgs(p.JSONArguments); err == nil {
+			display["jsonBody"] = body
+		}
+	}
+	return display
 }

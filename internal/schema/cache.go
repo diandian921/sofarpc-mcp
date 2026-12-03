@@ -26,7 +26,9 @@ type cacheFile struct {
 // 旧 cache 反序列化时无法填充新字段,LoadOrBuildIndex 会强制重建。
 // "7":javaparser member recovery 让旧版会整文件跳过的源码产生 partial schema,
 // 即使 source fingerprint 不变也必须重建 v6 cache。
-const indexCacheVersion = "7"
+// "8":Index 新增 @SofaService 发布声明、类型 traits 与重复 FQN,旧 cache 缺这些字段。
+// "9":traits 改挂在 TypeSchema 上并覆盖全部成员,Index 新增部分解析文件与已索引接口集合。
+const indexCacheVersion = "9"
 
 func LoadOrBuildIndex(project Project) (*Index, error) {
 	fingerprint, err := SourceFingerprint(project.WorkspaceRoot)

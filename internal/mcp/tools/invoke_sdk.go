@@ -48,7 +48,7 @@ func AddInvokePlan(srv *mcpsdk.Server, appSvc *app.Service, stderr io.Writer) {
 	srv.AddTool(&mcpsdk.Tool{
 		Name:         "sofarpc_invoke_plan",
 		Title:        "SofaRPC Invoke Plan",
-		Description:  "Resolve and validate a SofaRPC invocation (endpoint, method signature, argument encoding) without sending any request — it can never reach the remote service. Takes the same arguments as sofarpc_invoke; run it first for complex or first-time payloads, then call sofarpc_invoke with the identical arguments.",
+		Description:  "Resolve and validate a SofaRPC invocation (endpoint, method signature, argument encoding, wire format) without sending any request — it can never reach the remote service. plan.serializeType and plan.serializeTypeSource show the chosen format; for JSON, plan.jsonBody is the exact request body. Takes the same arguments as sofarpc_invoke; run it first for complex or first-time payloads, then call sofarpc_invoke with the identical arguments.",
 		Annotations:  &mcpsdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(false)},
 		InputSchema:  invokePlanInputSchema,
 		OutputSchema: invokePlanOutputSchema,

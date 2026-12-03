@@ -17,12 +17,12 @@ type compatEntry struct {
 }
 
 // compatibilitySummary is a curated, machine-readable digest of the pure-Go
-// BOLT/Hessian2 type support, kept as the machine-readable source of truth.
+// BOLT type support (Hessian2 and JSON), kept as the machine-readable source of truth.
 // It is safe to expose as a resource: no config, no secrets, just the runtime's
 // Java/Hessian capability matrix. Built from structs so it is always valid JSON.
 var compatibilitySummary = func() json.RawMessage {
 	doc := map[string]interface{}{
-		"runtime":   "pure Go direct BOLT/Hessian2",
+		"runtime":   "pure Go direct BOLT; Hessian2 by default, JSON when the local @SofaService declaration says json",
 		"reference": "README.md#runtime-boundaries",
 		"types": []compatEntry{
 			{"Integer / Long / Double", "supported", "Numeric request encoding uses the declared Java types, so values do not depend on Go JSON number shape."},
@@ -40,10 +40,12 @@ var compatibilitySummary = func() json.RawMessage {
 			{"Overloaded methods", "supported", "Provide paramTypes when overloads are ambiguous."},
 			{"Cyclic request values", "rejected", "Object reference / cycle preservation is not implemented for request encoding."},
 			{"Cyclic / shared object responses", "supported", "Hessian back-references resolve into shared objects; presentation cuts cycles with a $circularRef marker."},
+			{"JSON services (serializeType=json)", "partial", "Chosen per call from the local @SofaService declaration. A method is sent as JSON only when it is the only method of that name on the interface and its parents, does not return void, and every argument type binds without guessing (no Object, Serializable, raw collections, wildcards, type variables, abstract DTOs, DTOs whose parents lack source, or Jackson binding annotations); otherwise Hessian2 is sent with a warning. Results are the plain JSON tree, numbers keep full precision, and a remote error keeps only the message."},
 		},
 		"notes": []string{
 			"Schema-known param/DTO types drive numeric and enum encoding.",
 			"Set rawResult=true on sofarpc_invoke to inspect the decoded Java object tree.",
+			"For JSON calls the target Jackson mapper coerces mismatched scalars by default and rounds decimals beyond about 15 significant digits (send such BigDecimal values as strings); check plan.jsonBody before invoking.",
 		},
 	}
 	body, err := json.Marshal(doc)
@@ -61,7 +63,7 @@ func AddCompatibilityResource(srv *mcpsdk.Server) {
 		Name:        "compatibility",
 		Title:       "SofaRPC Type Compatibility",
 		URI:         compatibilityResourceURI,
-		Description: "Read-only Java/Hessian2 type support matrix for the pure-Go BOLT runtime. No config or secrets.",
+		Description: "Read-only Java type support matrix (Hessian2 and JSON) for the pure-Go BOLT runtime. No config or secrets.",
 		MIMEType:    "application/json",
 	}, func(_ context.Context, _ *mcpsdk.ReadResourceRequest) (*mcpsdk.ReadResourceResult, error) {
 		return &mcpsdk.ReadResourceResult{

@@ -95,6 +95,15 @@ jq -e '.ok and (.data.result.success // (.data.result.errorMsg | not))' response
 
 复杂 / 嵌套 payload 先用 `sofarpc_invoke_plan` 跑一遍,确认 plan 里 paramTypes、orderedArguments、Java 类型都对,再 `sofarpc_invoke` 真打。 别靠猜类型硬拼。
 
+## 序列化格式:跟随服务声明
+
+服务实现类上写了 `@SofaService(... bindings = @SofaServiceBinding(bindingType = "bolt", serializeType = "json"))` 时,工具自动用 JSON 调;其余情况用 Hessian2。看 `sofarpc_describe` 的 `description.publish`、`sofarpc_invoke_plan` 的 `serializeType` / `jsonBody`、invoke 结果的 `meta.serialization`。
+
+- 声明了 json 却回落 Hessian2:`meta.serialization.warnings` 里的 `SERIALIZATION_JSON_NOT_ADMITTED` 写明原因(同名重载、返回 void、参数是 Object / 裸集合 / 父类无源码的 DTO 等)。这类方法用 Hessian2 调,返回对象含 `java.net.URL` 等黑名单类型时会"服务端已执行、回包失败"。
+- JSON 时字段名按你写的原样发送,服务端 Jackson 会对类型不符的值宽松转换(小数截成整数、数字当枚举序号),invoke 前先看 `jsonBody`。
+- JSON 时带小数点的数字会先按双精度读,超过约 15 位有效数字会被四舍五入;`BigDecimal` 金额、份额、净值请按字符串发,如 `"12345678.12345678"`。
+- JSON 结果是业务 JSON 原样,大整数精确,远端报错只剩一句消息。
+
 ## 请求上下文 / attachments
 
 `attachments` 是 SOFARPC request baggage,服务端用
@@ -132,6 +141,8 @@ jq -e '.ok and (.data.result.success // (.data.result.errorMsg | not))' response
 - ❌ 把 traceId / requestId 这类一次性上下文写进 config attachments
 - ❌ describe 报错就改去 grep 源码 —— 先检查 `workspaceRoot` 配置
 - ❌ "service 找不到" → 想去查注册中心 —— 办公网连不上,放弃这条路
+- ❌ `error.details.executionState: "unknown"` 时直接再调一次 —— 请求可能已在服务端执行(尤其写操作),先拿 `boltRequestId` / `meta.serialization.traceId` 查服务端日志或业务记录
+- ❌ 想给调用加参数切换 JSON / Hessian2 —— 没有这个参数,格式只跟随服务的 `@SofaService` 声明
 
 ## 红灯自检
 

@@ -61,6 +61,10 @@ type TypeSchema struct {
 	// TypeParams 是 class declared type parameters 的简单名列表(`class Page<T, K>` → ["T", "K"])。
 	// rpc_types.go 用它精确识别 type variable(Plan B P3 fix)。
 	TypeParams []string `json:"typeParams,omitempty"`
+	// Traits holds JSON-admission facts for classes, enums and records. A
+	// nested type's alias entry shares it with the real-FQN entry. It is kept in
+	// the index cache and left out of describe output.
+	Traits *TypeTraits `json:"traits,omitempty"`
 }
 
 type Field struct {
@@ -75,6 +79,9 @@ type Description struct {
 	Warnings   []string               `json:"warnings,omitempty"`
 	SourceRoot string                 `json:"sourceRoot,omitempty"`
 	Stats      map[string]interface{} `json:"stats,omitempty"`
+	// Publish is what the local @SofaService declarations say about the
+	// service's wire format; nil when no declaration names the service.
+	Publish *DeclaredFormat `json:"publish,omitempty"`
 }
 
 type Index struct {
@@ -83,6 +90,17 @@ type Index struct {
 	Types       map[string]TypeSchema
 	Warnings    []string
 	SourceRoots []string
+	// Declarations lists every @SofaService found in source, in source order.
+	Declarations []PublishDeclaration `json:",omitempty"`
+	// DuplicateTypes maps an FQN defined in more than one file to those files.
+	DuplicateTypes map[string][]string `json:",omitempty"`
+	// PartialSources holds source files the parser had to recover from; their
+	// declarations may be incomplete.
+	PartialSources map[string]bool `json:",omitempty"`
+	// MethodInterfaces holds the interfaces whose methods are indexed. Each
+	// source file contributes at most one, see indexedInterface; another
+	// interface in the same file has a TypeSchema but no methods.
+	MethodInterfaces map[string]bool `json:",omitempty"`
 }
 
 // BuildIndex 走 2 pass:
@@ -105,13 +123,32 @@ func BuildIndex(project Project) (*Index, error) {
 	}
 	idx.Warnings = warnings
 
+	definedIn := map[string]map[string]bool{}
 	for _, p := range parsed {
 		methods, types := adaptCompilationUnit(p.cu, p.path, p.body, project.ServicePrefixes, topLevelFQNs)
 		idx.Methods = append(idx.Methods, methods...)
 		for fqn, typ := range types {
 			idx.Types[fqn] = typ
+			if definedIn[fqn] == nil {
+				definedIn[fqn] = map[string]bool{}
+			}
+			definedIn[fqn][p.path] = true
+		}
+		idx.Declarations = append(idx.Declarations, adaptPublishInfo(p.cu, p.path, topLevelFQNs)...)
+		if len(p.cu.Warnings) > 0 {
+			if idx.PartialSources == nil {
+				idx.PartialSources = map[string]bool{}
+			}
+			idx.PartialSources[p.path] = true
+		}
+		if iface := indexedInterface(p.cu); iface != "" {
+			if idx.MethodInterfaces == nil {
+				idx.MethodInterfaces = map[string]bool{}
+			}
+			idx.MethodInterfaces[iface] = true
 		}
 	}
+	idx.DuplicateTypes = duplicateDefinitions(definedIn)
 
 	sort.Slice(idx.Methods, func(i, j int) bool {
 		if idx.Methods[i].Service == idx.Methods[j].Service {
@@ -120,6 +157,25 @@ func BuildIndex(project Project) (*Index, error) {
 		return idx.Methods[i].Service < idx.Methods[j].Service
 	})
 	return idx, nil
+}
+
+func duplicateDefinitions(definedIn map[string]map[string]bool) map[string][]string {
+	var out map[string][]string
+	for fqn, files := range definedIn {
+		if len(files) < 2 {
+			continue
+		}
+		if out == nil {
+			out = map[string][]string{}
+		}
+		list := make([]string, 0, len(files))
+		for f := range files {
+			list = append(list, f)
+		}
+		sort.Strings(list)
+		out[fqn] = list
+	}
+	return out
 }
 
 // parsedFile 把每个 .java 文件的解析结果跟原始 bytes 一起缓存,避免 Pass 2 再 parse 一遍。
@@ -274,6 +330,9 @@ func Describe(idx *Index, service string, methodFilter string) (Description, err
 		}
 		return desc, fmt.Errorf("service %q not found", service)
 	}
+	if declared := SelectDeclaredFormat(idx, service); len(declared.Declarations) > 0 {
+		desc.Publish = &declared
+	}
 	desc.Stats["methodCount"] = len(desc.Methods)
 	desc.Stats["typeCount"] = len(desc.Types)
 	desc.Stats["warningCount"] = len(desc.Warnings)
@@ -287,6 +346,7 @@ func addDescribedType(idx *Index, out map[string]TypeSchema, schema TypeSchema) 
 	if _, exists := out[schema.Type]; exists {
 		return
 	}
+	schema.Traits = nil
 	out[schema.Type] = schema
 	pkg := packageFromType(schema.Type)
 	// Follow the superclass chain so inherited fields are visible: Hessian
