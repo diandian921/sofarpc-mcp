@@ -59,7 +59,7 @@ _Avoid_: name-based property inference
 - **Pure-Go Direct Runtime** is the only runtime path for invoke and ping.
 - **InvocationPlan** is the single execution contract for MCP and CLI invoke.
 - **Java TypedValue** is the only DTO/type metadata path into the Hessian writer.
-- JSON calls send the caller's plain JSON values in signature order; they carry no Java type metadata.
+- JSON calls send the caller's plain JSON values in signature order; they carry no Java type metadata, and numbers bound to BigDecimal go out as decimal strings.
 - **Serialization Choice** is part of the **InvocationPlan**; execution never switches format or resends.
 - **Schema-guided Plain JSON** is used when local Java source can resolve a method signature.
 - **Exact Invoke** remains available when schema resolution is missing or ambiguous.

@@ -45,7 +45,7 @@ var compatibilitySummary = func() json.RawMessage {
 		"notes": []string{
 			"Schema-known param/DTO types drive numeric and enum encoding.",
 			"Set rawResult=true on sofarpc_invoke to inspect the decoded Java object tree.",
-			"For JSON calls the target Jackson mapper coerces mismatched scalars by default and rounds decimals beyond about 15 significant digits (send such BigDecimal values as strings); check plan.jsonBody before invoking.",
+			"For JSON calls the target Jackson mapper coerces mismatched scalars by default; check plan.jsonBody before invoking. Numbers bound to BigDecimal are sent as decimal strings so no digit is lost.",
 		},
 	}
 	body, err := json.Marshal(doc)

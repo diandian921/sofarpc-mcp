@@ -83,8 +83,13 @@ public interface FileSvc {
   String creatorKey(Map<CreatorMode, Long> m);
   String sameNameParent(com.x.nest.Pair.B.Entry e);
   String shadowedParam(RawS r);
+  String price(java.math.BigDecimal amount);
+  String amounts(List<java.math.BigDecimal> xs, Map<String, java.math.BigDecimal> m, java.math.BigDecimal[] arr);
+  String pageAmounts(Page<java.math.BigDecimal> p);
+  String setterRate(SetDec r);
 }
 `,
+		"com/x/dto/SetDec.java":       "package com.x.dto;\npublic class SetDec { private String a; private String rate; public void setRate(java.math.BigDecimal r) {} }\n",
 		"com/x/dto/Result.java":       "package com.x.dto;\npublic class Result<T> { private int code; private T data; }\n",
 		"com/x/dto/FileDTO.java":      "package com.x.dto;\nimport java.net.URL;\npublic class FileDTO { private Long fileId; private URL requestUrl; }\n",
 		"com/x/dto/Req.java":          "package com.x.dto;\nimport lombok.Data;\nimport java.util.List;\n@Data\npublic class Req extends BaseReq { private String name; private byte[] bytes; private List<Item> items; private Status status; }\n",
@@ -195,6 +200,14 @@ func TestPlanSerializationFollowsDeclarationAndAdmission(t *testing.T) {
 		{name: "duplicate dto", service: "com.x.api.FileSvc", method: "dup", named: map[string]interface{}{"r": map[string]interface{}{}}, wantFormat: "hessian2", wantWarn: WarnJSONNotAdmitted, reason: "defined in 2 source files"},
 		{name: "recursion with changing type arguments", service: "com.x.api.FileSvc", method: "chain", named: map[string]interface{}{"c": map[string]interface{}{}}, wantFormat: "hessian2", wantWarn: WarnJSONNotAdmitted, reason: "changing type arguments"},
 		{name: "nested dto sharing a simple name", service: "com.x.api.FileSvc", method: "nested", named: map[string]interface{}{"i": map[string]interface{}{}}, wantFormat: "hessian2", wantWarn: WarnJSONNotAdmitted, reason: "JsonCreator"},
+		{name: "bigdecimal param sent as string", service: "com.x.api.FileSvc", method: "price", named: map[string]interface{}{"amount": num("1234567890.12345678")}, wantFormat: "json", wantBody: `"1234567890.12345678"`},
+		{name: "bigdecimal ordered arg sent as string", service: "com.x.api.FileSvc", method: "price", ordered: []interface{}{num("1e3")}, wantFormat: "json", wantBody: `"1e3"`},
+		{name: "inherited bigdecimal field sent as string", service: "com.x.api.FileSvc", method: "upload", named: map[string]interface{}{"req": map[string]interface{}{"name": "a", "amount": num("1.50"), "bogus": num("1.5")}}, wantFormat: "json", wantBody: `{"amount":"1.50","bogus":1.5,"name":"a"}`},
+		{name: "bigdecimal string and null kept", service: "com.x.api.FileSvc", method: "upload", named: map[string]interface{}{"req": map[string]interface{}{"amount": "9.99", "createdAt": nil}}, wantFormat: "json", wantBody: `{"amount":"9.99","createdAt":null}`},
+		{name: "whole dto bigdecimal field", service: "com.x.api.FileSvc", method: "upload", named: map[string]interface{}{"name": "a", "amount": num("2.0")}, wantFormat: "json", wantBody: `{"amount":"2.0","name":"a"}`},
+		{name: "bigdecimal elements, values and array items", service: "com.x.api.FileSvc", method: "amounts", ordered: []interface{}{[]interface{}{num("1.1")}, map[string]interface{}{"k": num("2.2")}, []interface{}{num("3.3")}}, wantFormat: "json", wantBody: `[["1.1"],{"k":"2.2"},["3.3"]]`},
+		{name: "bigdecimal type argument of generic dto", service: "com.x.api.FileSvc", method: "pageAmounts", named: map[string]interface{}{"p": map[string]interface{}{"rows": []interface{}{num("1.25")}, "total": num("2")}}, wantFormat: "json", wantBody: `{"rows":["1.25"],"total":2}`},
+		{name: "bigdecimal setter wins over field", service: "com.x.api.FileSvc", method: "setterRate", named: map[string]interface{}{"r": map[string]interface{}{"rate": num("0.1"), "a": "x"}}, wantFormat: "json", wantBody: `{"a":"x","rate":"0.1"}`},
 		{name: "named json getter renames input", service: "com.x.api.FileSvc", method: "renamedGetter", named: map[string]interface{}{"r": map[string]interface{}{}}, wantFormat: "hessian2", wantWarn: WarnJSONNotAdmitted, reason: "JsonGetter"},
 		{name: "enum map key with creator", service: "com.x.api.FileSvc", method: "creatorKey", named: map[string]interface{}{"m": map[string]interface{}{}}, wantFormat: "hessian2", wantWarn: WarnJSONNotAdmitted, reason: "JsonCreator"},
 		{name: "parent nested class sharing a simple name", service: "com.x.api.FileSvc", method: "sameNameParent", named: map[string]interface{}{"e": map[string]interface{}{}}, wantFormat: "hessian2", wantWarn: WarnJSONNotAdmitted, reason: "e.payload"},
@@ -353,14 +366,32 @@ func TestAdmissionRejectsTypeWithoutTraits(t *testing.T) {
 		}},
 		MethodInterfaces: map[string]bool{"com.x.api.Svc": true},
 	}
-	err := newJSONAdmission(idx).admit("com.x.api.Svc", "a", nil)
+	_, err := newJSONAdmission(idx).admit("com.x.api.Svc", "a", nil)
 	if err == nil || !strings.Contains(err.Error(), "no admission facts") {
 		t.Fatalf("admit = %v, want rejection for missing traits", err)
 	}
 	withTraits := idx.Types["com.x.dto.Req"]
 	withTraits.Traits = &schema.TypeTraits{}
 	idx.Types["com.x.dto.Req"] = withTraits
-	if err := newJSONAdmission(idx).admit("com.x.api.Svc", "a", nil); err != nil {
+	if _, err := newJSONAdmission(idx).admit("com.x.api.Svc", "a", nil); err != nil {
 		t.Fatalf("admit with traits = %v", err)
+	}
+}
+
+func TestPlanJSONLeavesCallerInputUnchanged(t *testing.T) {
+	root := serializationWorkspace(t)
+	req := map[string]interface{}{"amount": json.Number("1.5"), "items": []interface{}{map[string]interface{}{"id": json.Number("7")}}}
+	plan, err := serializationService(root).PlanInvocation(context.Background(), InvocationInput{
+		Server: "p-test", Service: "com.x.api.FileSvc", Method: "upload",
+		NamedArguments: map[string]interface{}{"req": req},
+	})
+	if err != nil {
+		t.Fatalf("PlanInvocation: %v", err)
+	}
+	if body := plan.Display()["jsonBody"]; body != `{"amount":"1.5","items":[{"id":7}]}` {
+		t.Fatalf("jsonBody = %v", body)
+	}
+	if _, ok := req["amount"].(json.Number); !ok {
+		t.Errorf("caller input changed: amount = %#v", req["amount"])
 	}
 }

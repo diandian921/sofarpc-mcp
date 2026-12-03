@@ -69,31 +69,31 @@ func newJSONAdmission(idx *schema.Index) *jsonAdmission {
 	return &jsonAdmission{idx: idx}
 }
 
-// admit returns nil when service.method may be called with JSON. paramTypes,
-// when non-empty, must match the method's only signature.
-func (a *jsonAdmission) admit(service, method string, paramTypes []string) error {
+// admit returns the method when service.method may be called with JSON.
+// paramTypes, when non-empty, must match the method's only signature.
+func (a *jsonAdmission) admit(service, method string, paramTypes []string) (schema.Method, error) {
 	m, err := a.uniqueMethod(service, method)
 	if err != nil {
-		return err
+		return schema.Method{}, err
 	}
 	if err := a.checkReturnType(m); err != nil {
-		return err
+		return schema.Method{}, err
 	}
 	for _, p := range m.Parameters {
 		if usesTypeVariable(p.Type, m.TypeParams) {
-			return reject("parameter %s has type %s, which uses a type variable", p.Name, p.Type)
+			return schema.Method{}, reject("parameter %s has type %s, which uses a type variable", p.Name, p.Type)
 		}
 	}
 	if len(paramTypes) > 0 && !sameParamTypes(m, paramTypes) {
-		return reject("paramTypes %v do not match the only declared signature %s", paramTypes, methodSignatures([]schema.Method{m}))
+		return schema.Method{}, reject("paramTypes %v do not match the only declared signature %s", paramTypes, methodSignatures([]schema.Method{m}))
 	}
 	for _, p := range m.Parameters {
 		resolved := rpcValueTypeForMethod(p.Type, m, a.idx.Types)
 		if err := a.checkInput(resolved, p.Name, map[string]string{}); err != nil {
-			return err
+			return schema.Method{}, err
 		}
 	}
-	return nil
+	return m, nil
 }
 
 // uniqueMethod collects every method named method on the service interface and
@@ -287,12 +287,21 @@ func (a *jsonAdmission) checkDTO(typ schema.TypeSchema, full string, args []stri
 	return a.checkClassMembers(typ, subst, path, visiting, map[*schema.TypeTraits]bool{})
 }
 
-// checkClassMembers checks every instance field, transient field and setter of
-// a class and its superclasses. All fields count as writable: Jackson can reach
-// private fields through setters, Lombok accessors or getter inference, and a
-// transient field stays a property when it has an accessor. seen tells
-// declarations apart by their traits record, because nested classes of one file
-// can share Type.
+// writableMembers lists the members Jackson can write on one class: setters,
+// then instance fields, then transient fields. All fields count as writable:
+// Jackson can reach private fields through setters, Lombok accessors or getter
+// inference, and a transient field stays a property when it has an accessor.
+// Setters come first because Jackson binds through a setter over a field of the
+// same name.
+func writableMembers(typ schema.TypeSchema, traits schema.TypeTraits) []schema.Field {
+	members := append([]schema.Field(nil), traits.Setters...)
+	members = append(members, typ.Fields...)
+	return append(members, traits.Transient...)
+}
+
+// checkClassMembers checks every writable member of a class and its
+// superclasses. seen tells declarations apart by their traits record, because
+// nested classes of one file can share Type.
 func (a *jsonAdmission) checkClassMembers(typ schema.TypeSchema, subst map[string]string, path string, visiting map[string]string, seen map[*schema.TypeTraits]bool) error {
 	if err := a.checkSourceComplete(typ); err != nil {
 		return err
@@ -308,10 +317,7 @@ func (a *jsonAdmission) checkClassMembers(typ schema.TypeSchema, subst map[strin
 	if ann := bindingAnnotation(traits.Annotations); ann != "" {
 		return reject("%s: type %s uses %s, which changes how Jackson binds it", path, typ.Type, ann)
 	}
-	members := append([]schema.Field(nil), typ.Fields...)
-	members = append(members, traits.Transient...)
-	members = append(members, traits.Setters...)
-	for _, f := range members {
+	for _, f := range writableMembers(typ, traits) {
 		ft := f.Type
 		if len(subst) > 0 {
 			ft = substituteTypeVars(ft, subst)
@@ -325,7 +331,7 @@ func (a *jsonAdmission) checkClassMembers(typ schema.TypeSchema, subst map[strin
 		}
 	}
 	for _, ref := range typ.Extends {
-		if b := javavalue.BaseJavaType(ref); b == "Object" || b == "java.lang.Object" {
+		if isJavaLangObject(ref) {
 			continue
 		}
 		parent, ok := resolveExtendsType(ref, typ, a.idx.Types)

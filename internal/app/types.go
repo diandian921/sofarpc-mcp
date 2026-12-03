@@ -179,8 +179,9 @@ type InvocationPlan struct {
 	Service   string                 `json:"service"`
 	Method    MethodSignature        `json:"method"`
 	Arguments []javavalue.TypedValue `json:"arguments"`
-	// JSONArguments are the caller's plain JSON values in signature order, set
-	// only when Serialization selects JSON.
+	// JSONArguments are the caller's plain JSON values in signature order, with
+	// numbers bound to BigDecimal turned into decimal strings. Set only when
+	// Serialization selects JSON.
 	JSONArguments []interface{}            `json:"-"`
 	Serialization SerializationChoice      `json:"serialization"`
 	Timeout       time.Duration            `json:"-"`

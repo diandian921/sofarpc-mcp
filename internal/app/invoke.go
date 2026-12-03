@@ -51,15 +51,11 @@ func (s *Service) PlanInvocation(ctx context.Context, input InvocationInput) (In
 	if err != nil {
 		return InvocationPlan{}, err
 	}
-	serialization, err := s.selectSerialization(ctx, src, input.Service, input.Method, paramTypes)
+	serialization, jsonArgs, err := s.selectSerialization(ctx, src, input.Service, input.Method, paramTypes, rawArgs)
 	if err != nil {
 		return InvocationPlan{}, err
 	}
 	warnings = append(warnings, serialization.Warnings...)
-	var jsonArgs []interface{}
-	if serialization.IsJSON() {
-		jsonArgs = rawArgs
-	}
 	timeoutMS := input.TimeoutMS
 	if timeoutMS <= 0 {
 		timeoutMS = serverSelection.Server.TimeoutMS

@@ -101,7 +101,7 @@ jq -e '.ok and (.data.result.success // (.data.result.errorMsg | not))' response
 
 - 声明了 json 却回落 Hessian2:`meta.serialization.warnings` 里的 `SERIALIZATION_JSON_NOT_ADMITTED` 写明原因(同名重载、返回 void、参数是 Object / 裸集合 / 父类无源码的 DTO 等)。这类方法用 Hessian2 调,返回对象含 `java.net.URL` 等黑名单类型时会"服务端已执行、回包失败"。
 - JSON 时字段名按你写的原样发送,服务端 Jackson 会对类型不符的值宽松转换(小数截成整数、数字当枚举序号),invoke 前先看 `jsonBody`。
-- JSON 时带小数点的数字会先按双精度读,超过约 15 位有效数字会被四舍五入;`BigDecimal` 金额、份额、净值请按字符串发,如 `"12345678.12345678"`。
+- JSON 时声明为 `BigDecimal` 的参数和字段,工具会把数字自动改成十进制字符串发(`jsonBody` 里能看到),位数不会丢;声明为 `double`/`float` 的照常按数字发。
 - JSON 结果是业务 JSON 原样,大整数精确,远端报错只剩一句消息。
 
 ## 请求上下文 / attachments
