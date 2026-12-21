@@ -17,7 +17,7 @@ jobs:
     # locally (see .golangci.yml) so CI and local `golangci-lint run` agree.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -47,7 +47,7 @@ jobs:
       # Go 1.25 has no Windows ARM64 race runtime.
       RACE: ${{ matrix.os != 'windows-11-arm' && '-race' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
