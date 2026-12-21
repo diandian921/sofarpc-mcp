@@ -46,6 +46,7 @@ jobs:
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
       - name: Gate — gofmt + vet + pure-Go suite + BOLT oracle
         run: |
+          jq --version
           files=$(gofmt -l .)
           if [ -n "$files" ]; then
             echo "gofmt required for:"; echo "$files"; exit 1
@@ -63,6 +64,11 @@ jobs:
           VERSION: ${{ steps.version.outputs.tag }}
           MCPB_VERSION: ${{ steps.version.outputs.version }}
         run: bash scripts/build-mcpb.sh
+      - name: Verify release archives and MCPB bundles
+        env:
+          VERSION: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: python3 scripts/verify-release.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Create GitHub Release and upload assets
         env:
           GH_TOKEN: ${{ github.token }}

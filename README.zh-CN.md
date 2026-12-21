@@ -17,11 +17,13 @@
   bin/
     sofarpc
   config.json
+  state/
+    hosts.json
   cache/
     schema/
 ```
 
-安装和升级不会覆盖 `config.json` 或 schema cache，只会在同一标准路径下替换二进制文件。运行时使用源码索引时，可能会刷新或清理过期的 schema cache 条目。
+安装和升级会保留 `config.json` 和 schema cache。配套 Skill 存放在宿主的用户目录。运行时使用源码索引时，可能会刷新或清理过期的 schema cache 条目。
 
 ## 安装
 
@@ -37,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/diandian921/sofarpc-mcp/main/script
 & ([scriptblock]::Create((iwr -useb https://raw.githubusercontent.com/diandian921/sofarpc-mcp/main/scripts/install.ps1))) codex
 ```
 
-使用 `--version vX.Y.Z`（PowerShell 中为 `-Version vX.Y.Z`）可以固定版本。省略 host 参数时，安装脚本只安装二进制并打印下一步。默认通过 GitHub 的 `releases/latest` 跳转选择最新正式版。要安装首次支持无状态 MCP 的预发行版，请指定 `v0.1.2-beta.3`。下文的 Go 安装方式需要显式指定发布标签。
+使用 `--version vX.Y.Z`（PowerShell 中为 `-Version vX.Y.Z`）可以固定版本。省略宿主名时，首次安装只放置程序，升级时会同时更新已托管的 Skill。默认通过 GitHub 的 `releases/latest` 跳转选择最新正式版。要安装首次支持无状态 MCP 的预发行版，请指定 `v0.1.2-beta.3`。下文的 Go 安装方式需要显式指定发布标签。
 
 <details>
 <summary>替代方式：使用 Go</summary>
@@ -66,7 +68,30 @@ cd sofarpc-vX.Y.Z-windows-amd64
 ```
 </details>
 
-`sofarpc install <host>` 会安装二进制，运行 `sofarpc mcp --selftest`，然后通过 host CLI 注册服务。升级现有安装时，运行目标版本的安装程序并省略 host 参数。执行下文命令前，可以把安装目录中的 `bin` 加入 `PATH`，也可以使用二进制的绝对路径。
+### 安装、升级和卸载
+
+在解压后的版本目录中运行 `./sofarpc install codex`、`./sofarpc install claude` 或 `./sofarpc install all`。安装器会自检程序，通过宿主 CLI 注册 MCP，并自动安装该版本配套的用户级 `using-sofarpc`。完成后重启宿主。若安装目录未加入 `PATH`，请使用程序的完整路径。
+
+```bash
+./sofarpc install           # 在新版目录中执行，升级共享程序和所有已托管的 Skill
+sofarpc doctor              # 检查本地 Skill 和冲突
+sofarpc uninstall codex     # 只卸载 Codex 集成
+sofarpc uninstall           # 卸载全部托管集成和共享程序
+```
+
+安装记录和文件摘要保存在 `$SOFARPC_HOME/state/hosts.json`，默认位置是 `~/.sofarpc/state/hosts.json`。升级只更新由安装器创建且未被改动的副本。手工修改、额外文件和外部副本都会保留。旧版迁移时先执行一次 `install <host>`。匹配的 Codex 和 Claude 用户级注册可以复用，归属仍为用户。无法核实旧注册时，先检查再替换程序。需要改用托管 Skill 时，将独立副本备份到扫描范围外，再次运行安装命令。卸载前会再次核对注册信息。其他托管宿主或复用的注册仍依赖共享程序时，会保留程序。Windows 上若提示旧程序仍占用文件，关闭旧 MCP 进程后重试。安装器会核对已记录的摘要再清理旧程序。配置和缓存始终保留。
+
+### 防止意外降级
+
+新版 `install` 和 `self-install` 默认拒绝用更旧或无法比较的版本覆盖现有程序。读取已安装版本失败也会停止。首次安装不受影响。已安装的是 Git describe 开发版时，仍可升级到高于其基准标签的正式版本。
+
+安装旧程序时，用新版安装器的 `--from` 指定可信的本地可执行文件。安装器会执行该文件的 `version`。已托管宿主时，源程序还必须支持 `skill export`，以便安装它配套的 Skill。导出失败时会在替换前停止。直接运行旧安装器仍受旧逻辑控制。确认需要回退并备份原程序及配套 Skill 后，才加 `--allow-downgrade`。
+
+```bash
+./sofarpc self-install --from /path/to/old/sofarpc
+# 明确回退时使用
+./sofarpc self-install --from /path/to/old/sofarpc --allow-downgrade
+```
 
 构建完整平台矩阵的 release archives：
 
@@ -87,7 +112,15 @@ sofarpc setup all --dry-run   # 预览准确命令，不修改任何内容
 
 `setup` 注册的是 `command = <root>/bin/sofarpc, args = ["mcp"]`（完全展开的绝对路径，绝不使用 `~`）。只有在 `SOFARPC_HOME` 非默认值时才会传递它，并且在修改 host 配置前会用 `sofarpc mcp --selftest` 验证二进制。
 
-对于 Codex，`setup` 会读取 `mcp get --json`。当已注册的命令匹配、参数包含 `mcp`，且需要设置的 `SOFARPC_HOME` 也匹配时，会跳过注册。替换不匹配的 Codex 条目或任何已存在的 Claude 条目时，需要传 `--force`。
+对于 Codex，`setup` 会读取 `mcp get --json`。当已注册的命令匹配、参数包含 `mcp`，且需要设置的 `SOFARPC_HOME` 也匹配时，会跳过注册。Claude 用户级 stdio 注册的程序、参数和安装目录一致时也会复用。替换冲突条目需要传 `--force`。
+
+## 核对配套 Skill
+
+在项目中用宿主实际配置的程序运行 `sofarpc doctor codex` 或 `sofarpc doctor claude`。报告会列出内置摘要、本地文件状态、托管情况，以及项目、上级目录（到 Git 根目录为止）和用户目录中发现的其他副本。发现不匹配时退出码为 1。此检查无法确认运行中的会话实际读取了哪些文件。
+
+Codex 默认安装到 `~/.agents/skills`，自定义配置时使用 `$CODEX_HOME/skills`。Claude Code 使用 `~/.claude/skills` 或 `$CLAUDE_CONFIG_DIR/skills`。如果其他位置已有同名副本，安装器会提示并跳过重复创建。自行移动旧文件前请先核对差异。解决冲突后重新执行 `install <host>` 可补齐缺失的副本。
+
+需要手动暂存时，`sofarpc skill export --root DIR` 仅在缺失时创建副本，不会接管该文件。保留只读的 `skill check [--root DIR]` 供制品校验使用。高级命令 `setup` 仅注册 MCP。
 
 ## MCP 工具
 
@@ -103,9 +136,11 @@ MCP 暴露面刻意保持小而面向工作流：
 - `sofarpc_invoke`：通过 direct BOLT 调用方法，序列化格式跟随服务本地的 `@SofaService` 声明（见 [JSON 服务](#json-服务)）。
 - `sofarpc_doctor`：对 config、source schema 和 invoke 前置条件运行结构化诊断。
 
-当 server 以 `--disable-config-write` 启动时，四个写配置工具不会注册。
+以 `--disable-config-write` 启动时，四个写配置工具不会注册。`sofarpc_probe` 和 `sofarpc_invoke` 仍可访问网络。
 
-`sofarpc_probe` 检查已配置服务器地址或显式地址的 TCP 可达性。探测成功仅表示 TCP 可达。
+只做本地预览时，使用 `sofarpc_resolve`、`sofarpc_describe` 和 `sofarpc_invoke_plan`。`sofarpc_doctor` 可以检查本地配置和源码。这些工具都无法确认远端发布状态。`sofarpc_probe` 会发起 TCP 连接，成功只证明端口可达。
+
+多环境下先用 `server` 或 `project` + `profile` 解析目标，核对 `data.endpoint.address`，再把 `data.server` 作为后续工具的 `server`。`sofarpc_describe` 不接受 `profile`。只传项目可能选中默认环境，目标不明确时先核实。正式调用会重新解析，配置或源码变更后请重新预览。
 
 `sofarpc_invoke` 支持精确的底层参数：
 
@@ -137,7 +172,12 @@ MCP 暴露面刻意保持小而面向工作流：
 
 使用 `sofarpc_invoke_plan` 可以在不发送 SofaRPC 请求的情况下检查解析后的 endpoint、Java 参数类型、带类型的有序参数和规划 warning；它不会输出 BOLT/Hessian2 的 wire-level 字节。
 
-调试序列化或响应结构问题时设置 `rawResult=true`。响应中会同时包含常规扁平化的 `result`，以及解码后的 Java object 结构 `rawResult`。
+### 判读调用结果
+
+- 分别报告工具状态、断言和业务结果。`ok=true` 不能证明业务成功。对约定使用布尔型 `data.result.success` 的接口，显式 `false` 即失败，没有标志或类型不符时结果未知。其他接口按各自契约判断。
+- Hessian2 回包若只在 `appResponse` 中携带异常对象而没有框架错误标志或消息，工具可能返回 `SUCCESS`。对照方法签名核对实际值，不要把异常对象当作预期的业务返回。
+- `ASSERTION_FAILED` 表示已经收到回包。即使 `isError=true`，仍可核对 `data.assertions` 和 `data.result`。`resultPath` 会改变展示范围，子对象的成功标志可能与根对象无关。
+- 需要解码后的完整结构时，在首次调用前设置 `rawResult=true`。不要为了补看字段重放写请求。参见 [Skill 中的判读示例](skills/using-sofarpc/SKILL.md)。
 
 ## 配置文件
 
@@ -241,7 +281,7 @@ JSON 按方法名分派，并按声明的泛型类型绑定参数，所以只有
 
 JSON 结果就是业务 JSON 原样：数字保持完整精度，`fields`、`items` 这类键不会被改写。远端报错时只保留错误消息。
 
-两种格式下，只要请求可能已经写出后失败，`error.details.executionState` 都是 `"unknown"`、`retrySafe` 为 `false`；sofarpc 不会自动重发，重新调用前请先核对服务端记录（`error.details.boltRequestId`、`meta.serialization.traceId`）。
+两种格式下，传输层在首次尝试写出前失败时，`error.details.executionState` 为 `"notSent"`。尝试写出后传输或解码失败时，该字段为 `"unknown"`，`retrySafe` 为 `false`。sofarpc 不会自动重发。重新调用前请先用可用的 `error.details.boltRequestId` 或 `meta.serialization.traceId` 核对服务端记录。
 
 ## 安全边界
 
@@ -275,7 +315,7 @@ JSON-RPC 协议层使用官方 `modelcontextprotocol/go-sdk`(stdio 传输、生�
 
 `resources` capability 暴露两个只读 resource:`sofarpc://compatibility` —— Java/Hessian2 类型支持矩阵(JSON),以及 `skill://using-sofarpc/SKILL.md` —— 随二进制自带的 agent skill。config 文件本身有意**不**作为 resource 暴露,因为它可能带凭据 attachments。
 
-服务端同时声明 MCP Skills 扩展（`io.modelcontextprotocol/skills`），并响应 `skills/list` 和 `skills/get`。支持该扩展的 host 会直接从服务端加载 `using-sofarpc`，内容与运行中的二进制一致（Claude Code 中显示为 `<server>:using-sofarpc`）。其他 host 可以从仓库中与二进制版本匹配的标签下复制 `skills/using-sofarpc/` 到自己的 skills 目录。若两种方式同时启用，该 skill 会出现两份。
+服务端声明 MCP Skills 扩展（`io.modelcontextprotocol/skills`），并响应 `skills/list` 和 `skills/get`。资源可见不代表宿主会自动读取。参见[核对配套 Skill](#核对配套-skill)，避免同一宿主重复加载。
 
 写配置工具(`sofarpc_config_save_*`)支持 `dryRun: true`:校验并预览条目,但不写 `config.json`。attachment 的值原样存进本地 config(请按凭据对待),在工具 / resource 输出里始终脱敏。用 `--disable-config-write` 启动可去掉这四个写配置工具。
 
@@ -286,7 +326,7 @@ JSON-RPC 协议层使用官方 `modelcontextprotocol/go-sdk`(stdio 传输、生�
 - `CONFIG_INVALID`：修复 `~/.sofarpc/config.json`；工具不会覆盖损坏的 JSON。
 - `CONFIG_UNSUPPORTED_VERSION`：config 文件由较新的不受支持版本写入。
 - `CONNECT_FAILED`：检查已配置 server 地址和网络路由。
-- `RPC_TIMEOUT`：增大 `timeoutMs`，或检查 provider/network latency。
+- `RPC_TIMEOUT` 时先核对 `error.details.executionState`。若为 `unknown`，或旧版本缺少状态且无法排除已发送，先查业务记录，避免自动重发。
 - unresolved external DTO fields：本地源码解析看不到外部 jar parent。仍可使用精确的 `paramTypes + orderedArguments`。
 
 ## 测试
@@ -297,7 +337,23 @@ JSON-RPC 协议层使用官方 `modelcontextprotocol/go-sdk`(stdio 传输、生�
 go test ./...
 ```
 
-部分测试会打开 loopback ports。在受限沙箱中，它们需要绑定 `127.0.0.1` 的权限。
+部分测试需要绑定 `127.0.0.1`。安装 `jq` 后，`go test ./skills` 会直接运行内置 Skill 的业务判读示例，缺少 `jq` 时跳过该项。
+
+### 发布制品检查
+
+Linux CI 和发布任务要求安装 `jq`，以确保实际运行 Skill 中的业务判读示例。常规 Go 测试也覆盖双环境预览和 MCP Skill 资源。CI 抽查 Linux 和 Windows 的 amd64 发布包，发布任务检查全部六种平台组合。
+
+在 macOS 或 Linux 仓库根目录运行以下命令可在空目录中复验本次构建。验证脚本依赖 Python 3.9+ 和 Go，会执行本机平台的程序，仅用于可信的本地构建。
+
+```bash
+export VERSION=v0.0.0-test MCPB_VERSION=0.0.0-test
+export DIST_ROOT="$(mktemp -d)"
+DIST_DIR="$DIST_ROOT" bash scripts/package.sh
+bash scripts/build-mcpb.sh
+python3 scripts/verify-release.py
+```
+
+检查涵盖上传清单、SHA256SUMS、MCPB 启动命令、两种包内程序是否相同、平台、版本和内置 Skill 正文。本机程序还会执行 `skill check` 和 `mcp --selftest`。发布时另行记录 JVM 对照、宿主实际读取和部署验证范围。
 
 ### 真实兼容性 oracle（pre-release gate）
 

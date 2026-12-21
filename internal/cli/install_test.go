@@ -9,6 +9,7 @@ import (
 
 func runInstallCmd(t *testing.T, root string, args ...string) (int, string, string, *[]hostCall) {
 	t.Helper()
+	skillRoots(t, ".agents")
 	src := newFakeSource(t)
 	stubExecutable(t, src.sofarpc)
 	stubVersions(t, nil)
@@ -17,7 +18,7 @@ func runInstallCmd(t *testing.T, root string, args ...string) (int, string, stri
 	calls := stubHost(t, func(_ string, args []string) (string, string, int, error) {
 		// Default: get returns "not found" (code 1), add succeeds.
 		if len(args) >= 2 && args[1] == "get" {
-			return "", "", 1, nil
+			return "", "not found", 1, nil
 		}
 		return "", "", 0, nil
 	})

@@ -97,8 +97,12 @@ func TestSkillResourceRoundtrip(t *testing.T) {
 	if got.URI != usingSofaRPCSkillURI || got.Name != usingSofaRPCSkillName || got.MIMEType != "text/markdown" {
 		t.Errorf("resource = %+v", got)
 	}
-	if !strings.HasPrefix(got.Description, "Use when invoking any SofaRPC service") {
-		t.Errorf("description = %q", got.Description)
+	// The resource must advertise the complete trigger text shipped in the
+	// file, including preview-only tasks, even when the wording changes.
+	body := strings.ReplaceAll(string(skills.UsingSofaRPC), "\r\n", "\n")
+	if !strings.Contains(body, "\ndescription: "+got.Description+"\n") ||
+		!strings.Contains(got.Description, "SofaRPC") || !strings.Contains(got.Description, "preview") {
+		t.Errorf("resource description does not match the embedded skill triggers: %q", got.Description)
 	}
 
 	res, err := cs.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: usingSofaRPCSkillURI})

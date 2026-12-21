@@ -31,6 +31,9 @@ func AddProbe(srv *mcpsdk.Server, appSvc *app.Service, stderr io.Writer) {
 		})
 		result := app.RenderProbe(probe)
 		result.RequestID = app.NewRequestID("ping")
+		if !result.OK {
+			return result, "Probe failed with " + result.Code + "."
+		}
 		return result, probeSummary
 	}))
 }

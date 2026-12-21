@@ -19,10 +19,10 @@ usage() {
     cat <<EOF
 Usage: install.sh [--version vX.Y.Z] [claude|codex|all]
 
-  (no host)        Install only; do not register any host.
-  claude           Install and register the MCP server with Claude Code.
-  codex            Install and register the MCP server with Codex.
-  all              Install and register both.
+  (no host)        Install the binary or upgrade existing managed Skills.
+  claude           Install MCP and its Skill for Claude Code.
+  codex            Install MCP and its Skill for Codex.
+  all              Install MCP and its Skill for both hosts.
   --version TAG    Pin a release tag instead of resolving the latest.
 EOF
 }
@@ -61,7 +61,7 @@ fi
 if [ -n "$REPO_ROOT" ] && [ -d "$REPO_ROOT/cmd/sofarpc" ] && command -v go >/dev/null; then
     BUILD_DIR="$(mktemp -d)"
     trap 'rm -rf "$BUILD_DIR"' EXIT
-    BIN_VERSION="$(git -C "$REPO_ROOT" describe --tags --match 'v*' --always 2>/dev/null || echo dev)"
+    BIN_VERSION="$(git -C "$REPO_ROOT" describe --tags --match 'v*' --always --dirty 2>/dev/null || echo dev)"
     (cd "$REPO_ROOT" && go build -ldflags "-X main.BuildVersion=$BIN_VERSION" -o "$BUILD_DIR/sofarpc" ./cmd/sofarpc)
     if [ -n "$host" ]; then
         "$BUILD_DIR/sofarpc" install "$host"

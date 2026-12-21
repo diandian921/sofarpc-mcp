@@ -20,7 +20,7 @@ func AddDoctor(srv *mcpsdk.Server, appSvc *app.Service, writeEnabled bool, stder
 	srv.AddTool(&mcpsdk.Tool{
 		Name:         "sofarpc_doctor",
 		Title:        "SofaRPC Doctor",
-		Description:  "Run structured diagnostics for config, project source schema, and invocation prerequisites.",
+		Description:  "Check local configuration, target selection and Java source schema without connecting to a provider. A passing check cannot establish remote availability.",
 		Annotations:  &mcpsdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(false)},
 		InputSchema:  doctorInputSchema,
 		OutputSchema: doctorOutputSchema,

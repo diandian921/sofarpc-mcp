@@ -24,6 +24,9 @@ func TestRenderExecutionKeepsDataOnAssertionFailure(t *testing.T) {
 	if result.Error == nil || result.Error.Message == "" {
 		t.Fatalf("assertion failure must keep the error: %+v", result)
 	}
+	if !strings.Contains(result.Error.Recovery, "data.assertions") || strings.Contains(result.Error.Recovery, "rawResult=true") {
+		t.Fatalf("inspect the existing response without requesting another call: %s", result.Error.Recovery)
+	}
 	if len(result.Data) == 0 {
 		t.Fatalf("assertion failure must keep data.result and data.assertions, got empty data")
 	}
@@ -36,6 +39,18 @@ func TestRenderExecutionKeepsDataOnAssertionFailure(t *testing.T) {
 	}
 	if _, ok := data["assertions"]; !ok {
 		t.Fatalf("data.assertions dropped: %s", string(result.Data))
+	}
+}
+
+func TestRecoveryDoesNotEncourageReplayingUncertainCalls(t *testing.T) {
+	for _, code := range []string{CodeCanceled, CodeInvokeFailed, CodeRPCTimeout, CodeBadRequest} {
+		advice := recoveryFor(code, map[string]any{"executionState": ExecutionStateUnknown})
+		if !strings.Contains(advice, "do not re-send") || strings.Contains(advice, "retry") || strings.Contains(advice, "re-issue") {
+			t.Errorf("%s: unsafe recovery: %s", code, advice)
+		}
+	}
+	if advice := recoveryFor(CodeCanceled, nil); strings.Contains(advice, "re-issue") {
+		t.Errorf("cancellation alone does not establish whether the request ran: %s", advice)
 	}
 }
 
@@ -76,6 +91,7 @@ func TestNextToolForMapsCodesAndKinds(t *testing.T) {
 		{"config-invalid", "CONFIG_INVALID", nil, "sofarpc_doctor"},
 		{"kind-project", CodeBadRequest, map[string]interface{}{"kind": string(ErrProjectNotFound)}, "sofarpc_config_list"},
 		{"kind-endpoint", CodeInvokeFailed, map[string]interface{}{"kind": string(ErrEndpointNotFound)}, "sofarpc_resolve"},
+		{"missing-profile", CodeBadRequest, map[string]any{"kind": string(ErrEndpointNotFound), "profile": "missing"}, "sofarpc_config_list"},
 		{"kind-method", CodeBadRequest, map[string]interface{}{"kind": string(ErrMethodAmbiguous)}, "sofarpc_describe"},
 		{"unknown", "WEIRD_CODE", nil, ""},
 		{"success", CodeSuccess, nil, ""},

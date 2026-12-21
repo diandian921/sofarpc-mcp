@@ -5,7 +5,7 @@ import "encoding/json"
 // Probe tool display text, shared with the SDK-native AddProbe.
 const (
 	probeTitle       = "SofaRPC Probe"
-	probeDescription = "Probe TCP reachability for a configured server or explicit address; this does not prove an interface or method exists. To verify a service is actually provided, use sofarpc_invoke_plan or a real sofarpc_invoke; for config problems use sofarpc_doctor."
+	probeDescription = "Open and close a TCP connection to the resolved server or an explicit address. This checks TCP reachability only. No BOLT handshake or service discovery occurs. For local configuration checks use sofarpc_doctor."
 	probeSummary     = "Probe completed. Success only means the TCP transport path was reachable; it does not prove the remote interface or method exists."
 )
 
@@ -24,9 +24,9 @@ var probeInputSchema = json.RawMessage(`{
   "additionalProperties": false,
   "properties": {
     "server": {"type": "string", "description": "Optional configured server name."},
-    "address": {"type": "string", "description": "Optional explicit host:port. Used when server is omitted."},
+    "address": {"type": "string", "description": "Explicit host:port bypasses configured target selection. Omit when using server, project or profile."},
     "service": {"type": "string", "description": "Optional service FQN for labeling diagnostics."},
-    "project": {"type": "string", "description": "Optional project name used to infer a single bound server when server is omitted."},
+    "project": {"type": "string", "description": "Project alone uses its activeProfile when configured. Prefer the resolved server."},
     "profile": {"type": "string", "description": "Optional project profile name. Requires project when server is omitted."},
     "timeoutMs": {"type": "integer", "minimum": 1, "description": "Optional total timeout in milliseconds."}
   }

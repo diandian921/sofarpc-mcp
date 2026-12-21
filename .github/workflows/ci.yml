@@ -70,6 +70,10 @@ jobs:
         run: ./scripts/install.ps1 -h
       - name: Vet
         run: go vet ./...
+      # TestBusinessResultExample skips on developer machines without jq.
+      - name: Require jq for the embedded Skill examples
+        if: matrix.os == 'ubuntu-latest'
+        run: jq --version
       # Pure-Go suite. The JVM compatibility oracle (-tags hessian_oracle) is
       # intentionally excluded here: it needs a JVM and the internal alipay
       # Hessian jar, so it runs as a local pre-release gate (see README "Test").
@@ -84,10 +88,14 @@ jobs:
       - name: BOLT codec oracle (sofa-bolt-go)
         run: go test -race -tags bolt_oracle ./...
         working-directory: oracletest
-      - name: Windows archive layout
+      - name: Verify release archives and MCPB bundles
         if: matrix.os == 'ubuntu-latest'
         shell: bash
+        env:
+          VERSION: v0.0.0-test
+          MCPB_VERSION: 0.0.0-test
+          PLATFORMS: linux/amd64 windows/amd64
         run: |
-          VERSION=v0.0.0-test PLATFORMS=windows/amd64 bash scripts/package.sh
-          unzip -Z1 dist/sofarpc-v0.0.0-test-windows-amd64.zip | \
-            grep -qx 'sofarpc-v0.0.0-test-windows-amd64/sofarpc.exe'
+          bash scripts/package.sh
+          bash scripts/build-mcpb.sh
+          python3 scripts/verify-release.py

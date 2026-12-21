@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -84,7 +85,7 @@ func TestSetupPreflightRunsSelftest(t *testing.T) {
 			return "ok", "", 0, nil
 		}
 		if len(args) >= 2 && args[1] == "get" {
-			return "", "", 1, nil
+			return "", "not found", 1, nil
 		}
 		return "", "", 0, nil
 	}
@@ -308,15 +309,16 @@ func TestSetupClaudeAddsWhenAbsentWithScope(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit=%d stderr=%s", code, errOut)
 	}
-	var ok bool
+	want := []string{"mcp", "add", "--scope", "user", "sofarpc", "-e", "SOFARPC_HOME=" + root, "--", testInstalledBinary(root, "sofarpc"), "mcp"}
 	for _, c := range *calls {
-		if isAdd(c) && strings.Contains(strings.Join(c.args, " "), "--scope user") {
-			ok = true
+		if isAdd(c) {
+			if !slices.Equal(c.args, want) {
+				t.Fatalf("Claude's variadic -e must end at --, got %q, want %q", c.args, want)
+			}
+			return
 		}
 	}
-	if !ok {
-		t.Fatal("claude add must include --scope user")
-	}
+	t.Fatal("missing claude mcp add")
 }
 
 func TestSetupRejectsInvalidClaudeScopeBeforeMutation(t *testing.T) {

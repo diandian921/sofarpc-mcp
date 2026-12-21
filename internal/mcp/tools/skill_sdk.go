@@ -2,8 +2,6 @@ package tools
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -21,7 +19,7 @@ import (
 const SkillsExtensionName = "io.modelcontextprotocol/skills"
 
 const (
-	usingSofaRPCSkillName = "using-sofarpc"
+	usingSofaRPCSkillName = skills.Name
 	usingSofaRPCSkillURI  = "skill://" + usingSofaRPCSkillName + "/SKILL.md"
 	skillMIMEType         = "text/markdown"
 	skillResultType       = "complete"
@@ -132,12 +130,11 @@ func newSkillEntry(name, uri string, body []byte) (skillEntry, error) {
 	if frontmatter["description"] == "" {
 		return skillEntry{}, fmt.Errorf("skill %s: frontmatter has no description", name)
 	}
-	sum := sha256.Sum256(body)
 	return skillEntry{
 		URI:         uri,
 		Frontmatter: frontmatter,
 		Resources: []skillResource{
-			{URI: uri, Digest: "sha256:" + hex.EncodeToString(sum[:]), Size: len(body)},
+			{URI: uri, Digest: skills.Digest(body), Size: len(body)},
 		},
 	}, nil
 }

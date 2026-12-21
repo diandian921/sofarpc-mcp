@@ -8,7 +8,12 @@ import (
 	"github.com/diandian921/sofarpc-mcp/internal/presentation"
 )
 
-var invokeDescription = fmt.Sprintf("Invoke a SofaRPC method over direct BOLT. The wire format follows the service's local @SofaService declaration: JSON when it declares serializeType=json and the method passes JSON admission, Hessian2 otherwise; meta.serialization reports the format, its source and any warning. If error.details.executionState is \"unknown\", the request may already have run on the server: do not resend it automatically. Prefer named arguments (parameter names from sofarpc_describe); use paramTypes + orderedArguments only when the source schema is unavailable or the method is overloaded — never both forms. For complex payloads run sofarpc_invoke_plan first with the same arguments. To keep large results small, pass resultPath ($.path subtree) and assertions instead of reading the whole result; arrays longer than %d items are truncated with a $truncated marker. Note: ok=true means the RPC completed — business success lives inside data.result (e.g. success/errorMsg fields).", presentation.MaxArrayItems)
+var invokeDescription = fmt.Sprintf("Invoke a SofaRPC method over direct BOLT. Reuse the resolved server. Preview complex requests with sofarpc_invoke_plan first. "+
+	"Prefer named arguments from sofarpc_describe or use paramTypes + orderedArguments for known exact signatures. "+
+	"Local @SofaService declarations and JSON admission determine JSON vs Hessian2. See meta.serialization for format, source and warnings. "+
+	"ok=true does not establish business success. Judge data.result by the method contract. ASSERTION_FAILED still carries a response. "+
+	"resultPath can hide status fields. Arrays longer than %d items get a $truncated marker. "+
+	"If error.details.executionState is unknown or sending is uncertain, check business records and do not resend automatically.", presentation.MaxArrayItems)
 
 // InvokeArgs are the arguments shared by sofarpc_invoke and sofarpc_invoke_plan.
 // Only the schema-advertised names are accepted: the undocumented types/args aliases
@@ -37,7 +42,7 @@ func (a InvokeArgs) validate() (app.Result, bool) {
 	if a.Arguments != nil && a.OrderedArguments != nil {
 		return app.RenderFailureAdvised(app.CodeBadRequest,
 			"provide either arguments or orderedArguments, not both", nil,
-			"", "Pass named arguments (parameter names from sofarpc_describe) or paramTypes + orderedArguments — exactly one form — then retry."), false
+			"", "Pass named arguments (parameter names from sofarpc_describe) or paramTypes + orderedArguments — exactly one form."), false
 	}
 	return app.Result{}, true
 }
@@ -73,8 +78,8 @@ var invokeInputSchema = json.RawMessage(`{
   "required": ["service", "method"],
   "not": {"required": ["arguments", "orderedArguments"]},
   "properties": {
-    "server": {"type": "string", "description": "Configured server name. Optional only when exactly one matching server can be inferred."},
-    "project": {"type": "string", "description": "Optional project name used to infer a single bound server."},
+    "server": {"type": "string", "description": "Use data.server from sofarpc_resolve for both preview and invocation."},
+    "project": {"type": "string", "description": "Project alone uses its activeProfile when configured."},
     "profile": {"type": "string", "description": "Optional project profile name. Requires project when server is omitted."},
     "service": {"type": "string", "description": "Service interface FQN."},
     "method": {"type": "string", "description": "Method name."},

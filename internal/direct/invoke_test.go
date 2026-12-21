@@ -49,6 +49,20 @@ func TestBuildRequestContentWrapsTopLevelDTO(t *testing.T) {
 	}
 }
 
+func TestBuildRequestContentMethodArgSigs(t *testing.T) {
+	content, _, err := buildRequestContent(Request{
+		Service: "com.example.Facade", Method: "find",
+		ArgTypes: []string{"java.lang.String"}, Args: []any{"id"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigs, _ := readSofaRequest(t, content)["methodArgSigs"].(map[string]interface{})
+	if sigs["type"] != "[string" {
+		t.Errorf("methodArgSigs must use the Hessian String[] type, got %#v", sigs)
+	}
+}
+
 func TestBuildRequestContentIncludesAttachmentsAsRequestBaggage(t *testing.T) {
 	content, _, err := buildRequestContent(Request{
 		Service:  "com.example.Facade",

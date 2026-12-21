@@ -185,6 +185,8 @@ public final class HessianContractHelper {
 
     private static Object caseValue(String name) {
         switch (name) {
+            case "method-arg-sigs":
+                return new String[]{"java.lang.String", "java.lang.Long"};
             case "string-emoji":
                 return "a🙂b";
             case "long":

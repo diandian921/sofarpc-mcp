@@ -17,12 +17,14 @@ A single binary `sofarpc` does everything: setup/diagnostic commands (`sofarpc p
   bin/
     sofarpc
   config.json
+  state/
+    hosts.json
   cache/
     schema/
 ```
 
-Installation and upgrades do not overwrite `config.json` or the schema cache;
-they only replace the binary at the same canonical path. The runtime may
+Installation and upgrades preserve `config.json` and the schema cache.
+Managed Skills live in the host’s user directory. The runtime may
 refresh or remove stale schema-cache entries as source indexes are used.
 
 ## Install
@@ -40,8 +42,8 @@ curl -fsSL https://raw.githubusercontent.com/diandian921/sofarpc-mcp/main/script
 ```
 
 Pin a release with `--version vX.Y.Z` (`-Version vX.Y.Z` in PowerShell).
-Without a host argument, the bootstrap installs the binary only and prints
-the next step. By default, it follows GitHub's `releases/latest` redirect to
+Without a host argument, a fresh install places just the binary. On upgrade,
+the installer also refreshes previously managed Skills. By default, it follows GitHub's `releases/latest` redirect to
 the latest stable release. To install the first prerelease with stateless
 MCP support, pin `v0.1.2-beta.3`. The Go install alternative uses an explicit
 release tag.
@@ -73,11 +75,30 @@ cd sofarpc-vX.Y.Z-windows-amd64
 ```
 </details>
 
-`sofarpc install <host>` installs the binary, runs `sofarpc mcp --selftest`,
-and registers the server with the host CLI. To upgrade an existing installation,
-run the installer for the desired version and omit the host argument. For the
-commands below, add the installed `bin` directory to `PATH` or use the binary's
-absolute path.
+### Install, upgrade and uninstall
+
+Run `./sofarpc install codex`, `./sofarpc install claude` or `./sofarpc install all` from the extracted release. The installer checks the binary, registers MCP through the host CLI and installs the bundled `using-sofarpc` Skill for that user. Restart the host after changes. Use the installed binary's full path if it is outside `PATH`.
+
+```bash
+./sofarpc install           # run from the new release to upgrade all managed Skills and the shared binary
+sofarpc doctor              # inspect local Skills and conflicts
+sofarpc uninstall codex     # remove only the Codex integration
+sofarpc uninstall           # remove all managed integrations and the shared binary
+```
+
+The installer records ownership and file digests under `$SOFARPC_HOME/state/hosts.json` (default `~/.sofarpc/state/hosts.json`). Upgrades refresh only unchanged managed copies. Local edits, extra files and external Skills are preserved. When migrating, run `install <host>` once. Matching Codex and Claude user registrations stay under your control. If a legacy registration cannot be verified, review it before replacing the binary. Back up an independent Skill outside the discovery paths before re-running the installer to create a managed copy. Uninstall checks managed registrations before removing them and keeps the binary while another managed host or a reused registration needs it. On Windows, close any remaining old MCP processes if prompted, then retry. The installer checks the saved digest before deleting a previous executable. Configuration and cache remain in place.
+
+### Downgrade protection
+
+The new `install` and `self-install` commands block older or incomparable replacements and failed installed-version probes by default. Fresh installs still work. A release newer than an installed Git describe build's base tag may still replace that development build.
+
+To install a legacy binary, use the new installer's `--from` with a trusted local executable. It runs the file's `version` command before copying. A managed installation also requires the source to support `skill export` so its matching Skill can be installed. If export fails, replacement stops. Running an old installer directly still uses its old rules. Back up the current binary and matching Skill before explicitly allowing a rollback.
+
+```bash
+./sofarpc self-install --from /path/to/old/sofarpc
+# Only for an intentional rollback
+./sofarpc self-install --from /path/to/old/sofarpc --allow-downgrade
+```
 
 Build release archives for the full platform matrix:
 
@@ -104,8 +125,15 @@ expanded absolute path, never `~`), propagates `SOFARPC_HOME` only when it
 is non-default, and verifies the binary with `sofarpc mcp --selftest` before
 touching host config. With Codex, `setup` reads `mcp get --json` and skips
 registration when the command matches, the arguments contain `mcp`, and any
-requested `SOFARPC_HOME` matches. Replacing a differing Codex entry or any
-existing Claude entry requires `--force`.
+requested `SOFARPC_HOME` matches. Claude can reuse a user-level stdio registration when the command, arguments and installation directory match. Replacing a conflicting registration requires `--force`.
+
+## Checking the bundled Skill
+
+Run `sofarpc doctor codex` or `sofarpc doctor claude` from the project using the binary configured in that host. The report includes the embedded digest, local file status, ownership and other copies in the current project, its ancestors up to the Git root, and user locations. A mismatch exits 1. The check cannot confirm what a running session has read.
+
+Codex installs to `~/.agents/skills` by default or a custom `$CODEX_HOME/skills`. Claude Code uses `~/.claude/skills` or `$CLAUDE_CONFIG_DIR/skills`. If another copy is visible, the installer warns and skips creating a duplicate. Review any differences before moving your own files. Re-run `install <host>` to fill a missing copy after resolving a conflict.
+
+For manual staging, `sofarpc skill export --root DIR` creates a missing copy without taking ownership. The read-only `skill check [--root DIR]` remains available for release verification. Advanced `setup` commands register MCP only.
 
 ## MCP Tools
 
@@ -121,9 +149,11 @@ The MCP surface is intentionally small and workflow-oriented:
 - `sofarpc_invoke`: invoke a method over direct BOLT. The wire format follows the service's local `@SofaService` declaration (see [JSON services](#json-services)).
 - `sofarpc_doctor`: run structured diagnostics for config, source schema, and invoke prerequisites.
 
-The four config-write tools are not registered when the server is started with `--disable-config-write`.
+Starting with `--disable-config-write` removes the four config-write tools. Both `sofarpc_probe` and `sofarpc_invoke` can still access the network.
 
-`sofarpc_probe` checks TCP reachability at a configured server address or an explicitly supplied address. A successful probe establishes only TCP reachability.
+For a local preview, use `sofarpc_resolve`, `sofarpc_describe` and `sofarpc_invoke_plan`. Use `sofarpc_doctor` for local configuration and source checks. None can verify a remote deployment. `sofarpc_probe` opens a TCP connection and establishes only port reachability.
+
+With multiple environments, resolve a `server` or a `project` and `profile`. Check `data.endpoint.address` and reuse `data.server` as `server` across tools. `sofarpc_describe` rejects `profile`. Project alone may select the default environment. Stop if the target is unclear. Invocation resolves again, so preview again after configuration or source changes.
 
 `sofarpc_invoke` supports either exact low-level arguments:
 
@@ -157,7 +187,12 @@ Use `sofarpc_invoke_plan` to inspect the resolved endpoint, Java parameter
 types, typed ordered arguments, and planning warnings without sending a
 SofaRPC request. It does not emit wire-level BOLT/Hessian2 bytes.
 
-Set `rawResult=true` when debugging serialization or response shape problems. The response then includes both the normal flattened `result` and the decoded Java object shape as `rawResult`.
+### Reading invocation results
+
+- Report tool status, assertions and business outcome separately. `ok=true` alone cannot establish business success. For methods that define a boolean `data.result.success`, explicit `false` means failure, while a missing or non-boolean flag means unknown. Use each method's own contract.
+- A Hessian2 response with an exception object in `appResponse` and no framework error flag or message can return `SUCCESS`. Check the value against the expected return type before reporting an outcome.
+- `ASSERTION_FAILED` means a response arrived. Check `data.assertions` and `data.result` even when `isError=true`. With `resultPath`, a nested status may have a different meaning from the root status.
+- For the full decoded structure, set `rawResult=true` before the first call. Never repeat a write just to fetch more fields. See the [worked example in the Skill](skills/using-sofarpc/SKILL.md).
 
 ## Config File
 
@@ -264,7 +299,7 @@ JSON dispatches by method name and binds arguments to the declared generic types
 
 JSON results are the plain business JSON tree: numbers keep full precision and keys such as `fields` or `items` are not rewritten. A remote error keeps only its message.
 
-Any failure after the request may have been written reports `error.details.executionState = "unknown"` and `retrySafe = false` for both formats; sofarpc never resends, and the call should not be repeated before checking server-side records (`error.details.boltRequestId`, `meta.serialization.traceId`).
+For both formats, transport failures before the first write attempt report `error.details.executionState = "notSent"`. Transport or decoding failures after a write attempt report `"unknown"` and `retrySafe = false`. SofaRPC MCP never resends automatically. Check server records before repeating the call, using `error.details.boltRequestId` or `meta.serialization.traceId` when available.
 
 ## Security Boundaries
 
@@ -298,7 +333,7 @@ The `prompts` capability advertises one user-selected workflow, `sofarpc.invoke_
 
 The `resources` capability exposes two read-only resources: `sofarpc://compatibility` — the Java/Hessian2 type support matrix as JSON — and `skill://using-sofarpc/SKILL.md`, the bundled agent skill. The config file itself is deliberately not exposed as a resource because it can carry credential-bearing attachments.
 
-The server also declares the MCP Skills extension (`io.modelcontextprotocol/skills`) and answers `skills/list` and `skills/get`, so a host that supports the extension loads the `using-sofarpc` skill straight from the server, always matching the running binary (Claude Code lists it as `<server>:using-sofarpc`). For other hosts, copy `skills/using-sofarpc/` from the repository at the tag matching your binary into the host's skills directory. Keeping both copies makes the skill appear twice.
+The server declares the MCP Skills extension (`io.modelcontextprotocol/skills`) and answers `skills/list` and `skills/get`. Resource visibility alone cannot confirm automatic loading. See [Checking the bundled Skill](#checking-the-bundled-skill) to avoid duplicate discovery.
 
 The config-write tools (`sofarpc_config_save_*`) accept `dryRun: true` to validate and preview an entry without writing `config.json`. Attachment values are stored verbatim in the local config (treat them as credentials) and are always redacted in tool/resource output. Start the server with `--disable-config-write` to drop all four config-write tools.
 
@@ -309,7 +344,7 @@ Not supported (intentionally not advertised): `roots`, `sampling`, `elicitation`
 - `CONFIG_INVALID`: fix `~/.sofarpc/config.json`; the tool will not overwrite broken JSON.
 - `CONFIG_UNSUPPORTED_VERSION`: the config file was written by a newer unsupported version.
 - `CONNECT_FAILED`: check the configured server address and network route.
-- `RPC_TIMEOUT`: increase `timeoutMs` or check provider/network latency.
+- For `RPC_TIMEOUT`, inspect `error.details.executionState`. If it is `unknown` or an older version lacks this field and sending is uncertain, check business records first. Never resend automatically.
 - unresolved external DTO fields: local source parsing cannot see external jar parents. Exact `paramTypes + orderedArguments` remains available.
 
 ## Test
@@ -321,7 +356,23 @@ The pure-Go suite runs in CI (`.github/workflows/ci.yml`: `gofmt` + `go build` +
 go test ./...
 ```
 
-Some tests open loopback ports. In restricted sandboxes, they need permission to bind `127.0.0.1`.
+Some tests need permission to bind `127.0.0.1`. With `jq` installed, `go test ./skills` runs the business outcome filter embedded in the Skill. This test skips when `jq` is unavailable.
+
+### Release artifact checks
+
+Linux CI and release jobs require `jq` so the embedded examples run. The Go suite also covers multi-profile previews and MCP Skill resources. CI samples Linux and Windows amd64 packages. Releases check all six platform combinations.
+
+To verify a fresh build, run these commands at the repository root on macOS or Linux. The verifier needs Python 3.9+ and Go. It executes the native binary, so use it only with trusted builds.
+
+```bash
+export VERSION=v0.0.0-test MCPB_VERSION=0.0.0-test
+export DIST_ROOT="$(mktemp -d)"
+DIST_DIR="$DIST_ROOT" bash scripts/package.sh
+bash scripts/build-mcpb.sh
+python3 scripts/verify-release.py
+```
+
+The verifier checks the upload set, SHA256SUMS, MCPB launch commands, identical binaries across package formats, platform, version and embedded Skill text. It also runs `skill check` and `mcp --selftest` on the native binary. Record JVM comparisons, actual host loading and deployment coverage separately for each release.
 
 ### Real-compatibility oracle (pre-release gate)
 

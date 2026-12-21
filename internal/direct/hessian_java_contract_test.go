@@ -436,6 +436,18 @@ func TestHessianJavaContractJavaEncodedValuesReadableByGo(t *testing.T) {
 	}
 }
 
+func TestHessianJavaContractMethodArgSigs(t *testing.T) {
+	contract := requireJavaHessianContract(t)
+	w := newWriter()
+	if err := w.writeValue([]string{"java.lang.String", "java.lang.Long"}); err != nil {
+		t.Fatal(err)
+	}
+	want := contract.run(t, "encode", "method-arg-sigs")
+	if got := hex.EncodeToString(w.bytes()); got != want {
+		t.Fatalf("methodArgSigs: Go %s, Java %s", got, want)
+	}
+}
+
 func TestHessianJavaContractGoldenBytesMatchJavaOracle(t *testing.T) {
 	contract := requireJavaHessianContract(t)
 

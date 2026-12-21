@@ -73,7 +73,8 @@ func (w *writer) writeValueWithType(javaType string, v interface{}) error {
 		for i := range x {
 			items[i] = x[i]
 		}
-		return w.writeList("[string]", items)
+		// Hessian prefixes the element type with '[' for each array dimension.
+		return w.writeList("[string", items)
 	case map[string]interface{}:
 		return w.writeMap("", x)
 	case map[string]string:

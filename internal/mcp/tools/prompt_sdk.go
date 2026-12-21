@@ -70,12 +70,12 @@ func invokeWorkflowText(args map[string]string) string {
 	}
 
 	b.WriteString("\nSteps:\n")
-	b.WriteString("1. Call sofarpc_resolve to confirm project/server/endpoint. With multiple servers, pass an explicit `server` (error.details.candidates lists them).\n")
-	fmt.Fprintf(&b, "2. If the service FQN is unknown, call sofarpc_describe with query=%q to find candidates, then copy a candidate's service/method/paramTypes/parameterNames.\n", serviceQuery)
-	b.WriteString("3. If the method, paramTypes, or DTO fields are unclear, call sofarpc_describe with service=<FQN> (and method=<method>) for the exact signature.\n")
-	b.WriteString("4. Call sofarpc_invoke_plan to validate service/method/paramTypes/arguments without sending a request.\n")
-	b.WriteString("5. Only after the plan succeeds and the user wants a real call, call sofarpc_invoke.\n")
-	b.WriteString("6. On any failure, read structuredContent.error.nextTool and error.recovery, then follow that tool.\n")
-	b.WriteString("7. A successful sofarpc_probe only proves TCP reachability, not that the service or method exists.\n")
+	b.WriteString("1. Call sofarpc_resolve with the intended server or project and profile. Project alone may use activeProfile. Check data.endpoint and reuse data.server as server in the steps below. Stop if the target is unclear.\n")
+	fmt.Fprintf(&b, "2. Search local Java source with sofarpc_describe (query=%q) if the service FQN is unknown. Use server, omit profile.\n", serviceQuery)
+	b.WriteString("3. Describe the service and method for parameter types and DTO fields. Without source, obtain the exact signature from the interface owner.\n")
+	b.WriteString("4. Use sofarpc_invoke_plan locally. Check the target, arguments, attachments and serialization warnings. For a preview, stop here. Neither this plan nor a TCP-only sofarpc_probe verifies service availability.\n")
+	b.WriteString("5. Only for a requested real call, use sofarpc_invoke with the same server and inputs. It resolves again. If configuration or sources changed, preview again first.\n")
+	b.WriteString("6. Report tool status, assertions and business outcome separately. ASSERTION_FAILED still has a response. Use the method contract and report unknown if the required fields are missing or hidden by resultPath.\n")
+	b.WriteString("7. Inspect structuredContent.error.nextTool and error.recovery. If executionState is unknown or sending is uncertain, check logs or business records first. Never resend automatically.\n")
 	return b.String()
 }

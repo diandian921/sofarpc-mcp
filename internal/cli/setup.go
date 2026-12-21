@@ -89,13 +89,7 @@ func runSetup(args []string, env Env) int {
 
 	exitCode := 0
 	for _, target := range targets {
-		var code int
-		switch target {
-		case "claude":
-			code = setupClaude(env, entry, *claudeScope, *force, *dryRun)
-		case "codex":
-			code = setupCodex(env, entry, *force, *dryRun)
-		}
+		_, code := registerHost(env, target, entry, *claudeScope, *force, *dryRun, false)
 		if code != 0 {
 			exitCode = 1
 		}
@@ -126,6 +120,10 @@ func buildDesiredEntry(name string) (desiredEntry, error) {
 	if err != nil {
 		return desiredEntry{}, err
 	}
+	return desiredEntryAt(root, name)
+}
+
+func desiredEntryAt(root, name string) (desiredEntry, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return desiredEntry{}, err
@@ -165,72 +163,120 @@ func slicesContains(values []string, target string) bool {
 	return false
 }
 
-// setupCodex uses codex's structured read-back for true idempotence.
-func setupCodex(env Env, entry desiredEntry, force, dryRun bool) int {
-	addArgs := []string{"mcp", "add"}
-	if entry.homeEnv != "" {
-		addArgs = append(addArgs, "--env", "SOFARPC_HOME="+entry.homeEnv)
-	}
-	addArgs = append(addArgs, entry.name, "--", entry.command)
-	addArgs = append(addArgs, entry.args...)
-
-	if dryRun {
-		printPlanned(env, "codex", addArgs)
-		return 0
-	}
-
-	out, _, code, err := hostExec("codex", "mcp", "get", entry.name, "--json")
-	if err != nil {
-		return missingHostCLI(env, "codex", entry, err)
-	}
-	switch {
-	case code != 0:
-		return runHostMutation(env, "codex", addArgs, entry)
-	case codexEntryMatches(out, entry):
-		fmt.Fprintf(env.Stdout, "codex: %q already points at %s; no change.\n", entry.name, entry.command)
-		return 0
-	case !force:
-		fmt.Fprintf(env.Stderr, "codex: %q exists but differs from desired; re-run with --force to replace.\n", entry.name)
-		return 1
-	default:
-		if code := runHostRemoval(env, "codex", entry); code != 0 {
-			return code
+func hostAddArgs(host string, entry desiredEntry, scope string) []string {
+	add := []string{"mcp", "add"}
+	if host == "claude" {
+		// Claude's -e consumes all following values up to --, including a
+		// misplaced server name. Codex expects its name after --env.
+		add = append(add, "--scope", scope, entry.name)
+		if entry.homeEnv != "" {
+			add = append(add, "-e", "SOFARPC_HOME="+entry.homeEnv)
 		}
-		return runHostMutation(env, "codex", addArgs, entry)
+	} else {
+		if entry.homeEnv != "" {
+			add = append(add, "--env", "SOFARPC_HOME="+entry.homeEnv)
+		}
+		add = append(add, entry.name)
 	}
+	add = append(add, "--", entry.command)
+	return append(add, entry.args...)
 }
 
-// setupClaude is existence-safe only: claude mcp get has no JSON form, so per
-// the never-parse-foreign-config invariant we do not infer equality from human
-// text. Present-but-unverified requires --force.
-func setupClaude(env Env, entry desiredEntry, scope string, force, dryRun bool) int {
-	addArgs := []string{"mcp", "add", "--scope", scope}
-	if entry.homeEnv != "" {
-		addArgs = append(addArgs, "-e", "SOFARPC_HOME="+entry.homeEnv)
-	}
-	addArgs = append(addArgs, entry.name, "--", entry.command)
-	addArgs = append(addArgs, entry.args...)
-
+// registerHost returns whether this installation owns the entry. A matching
+// pre-existing registration can be reused but must never become ours to remove.
+func registerHost(env Env, host string, entry desiredEntry, scope string, force, dryRun, owned bool) (bool, int) {
+	add := hostAddArgs(host, entry, scope)
 	if dryRun {
-		printPlanned(env, "claude", addArgs)
-		return 0
+		printPlanned(env, host, add)
+		return false, 0
 	}
-
-	_, _, code, err := hostExec("claude", "mcp", "get", entry.name)
+	out, stderr, code, err := getHostEntry(host, entry.name)
 	if err != nil {
-		return missingHostCLI(env, "claude", entry, err)
+		return false, missingHostCLI(env, host, entry, err)
 	}
-	if code != 0 {
-		return runHostMutation(env, "claude", addArgs, entry)
+	if code != 0 && !registrationMissing(out, stderr) {
+		fmt.Fprintf(env.Stderr, "%s: cannot read existing registration: %s\n", host, strings.TrimSpace(stderr))
+		return false, 1
 	}
-	if !force {
-		fmt.Fprintf(env.Stderr, "claude: %q already exists. claude mcp get has no JSON form, so equality cannot be confirmed without parsing human text. Re-run with --force to replace.\n", entry.name)
-		return 1
+	if code == 0 {
+		if (host == "codex" && codexEntryMatches(out, entry)) || (host == "claude" && scope == "user" && !force && claudeEntryMatches(out, entry)) {
+			fmt.Fprintf(env.Stdout, "%s: %q already points at %s; no change.\n", host, entry.name, entry.command)
+			return owned, 0
+		}
+		if !force {
+			if host == "claude" {
+				fmt.Fprintf(env.Stderr, "claude: %q already exists and has no JSON read-back to confirm ownership. Use setup claude --force only to replace it.\n", entry.name)
+			} else {
+				fmt.Fprintf(env.Stderr, "codex: %q exists but differs from desired; use setup codex --force to replace.\n", entry.name)
+			}
+			return false, 1
+		}
+		if code := runHostRemoval(env, host, entry); code != 0 {
+			return false, code
+		}
 	}
-	if code := runHostRemoval(env, "claude", entry); code != 0 {
-		return code
+	code = runHostMutation(env, host, add, entry)
+	return code == 0, code
+}
+
+func registrationMissing(out, stderr string) bool {
+	msg := strings.ToLower(strings.TrimSpace(out + stderr))
+	return msg == "not found" || strings.Contains(msg, "no mcp server found") || strings.Contains(msg, "no mcp server named")
+}
+
+func getHostEntry(host, name string) (string, string, int, error) {
+	args := []string{"mcp", "get", name}
+	if host == "codex" {
+		args = append(args, "--json")
 	}
-	return runHostMutation(env, "claude", addArgs, entry)
+	return hostExec(host, args...)
+}
+
+// Claude has no JSON read-back. Only reuse an unambiguous user-level stdio
+// entry. Matching it never grants ownership to remove it.
+func claudeEntryMatches(out string, entry desiredEntry) bool {
+	fields := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		field := strings.TrimSpace(line)
+		for _, key := range []string{"Scope: ", "Type: ", "Command: ", "Args: ", "SOFARPC_HOME="} {
+			if value, ok := strings.CutPrefix(field, key); ok {
+				if _, seen := fields[key]; seen {
+					return false
+				}
+				fields[key] = value
+			}
+		}
+	}
+	scope := fields["Scope: "]
+	return (scope == "User config" || strings.HasPrefix(scope, "User config (")) &&
+		fields["Type: "] == "stdio" && fields["Command: "] == entry.command &&
+		fields["Args: "] == strings.Join(entry.args, " ") && fields["SOFARPC_HOME="] == entry.homeEnv
+}
+
+// Older installations lack receipts. Check for a conflicting registration
+// before replacing their binary. Registration is rechecked after the copy.
+func checkLegacyHosts(root, requested string, state installState) error {
+	entry, err := desiredEntryAt(root, "sofarpc")
+	if err != nil {
+		return err
+	}
+	for _, host := range hostNames {
+		if _, known := state.Hosts[host]; known || (requested != "all" && requested != host) {
+			continue
+		}
+		out, stderr, code, err := getHostEntry(host, entry.name)
+		if err != nil {
+			return err
+		}
+		if code != 0 && registrationMissing(out, stderr) {
+			continue
+		}
+		if code == 0 && ((host == "claude" && claudeEntryMatches(out, entry)) || (host == "codex" && exactCodexEntry(out, entry))) {
+			continue
+		}
+		return fmt.Errorf("%s: cannot verify existing %q registration, keeping the old binary. Review '%s mcp get %s' before upgrading", host, entry.name, host, entry.name)
+	}
+	return nil
 }
 
 func runHostRemoval(env Env, host string, entry desiredEntry) int {
@@ -381,23 +427,7 @@ func jsonEnvHas(node interface{}, key, value string) bool {
 
 func missingHostCLI(env Env, host string, entry desiredEntry, cause error) int {
 	fmt.Fprintf(env.Stderr, "%s: cannot drive %q CLI (%v). Register manually:\n", host, host, cause)
-	if host == "codex" {
-		args := []string{"mcp", "add"}
-		if entry.homeEnv != "" {
-			args = append(args, "--env", "SOFARPC_HOME="+entry.homeEnv)
-		}
-		args = append(args, entry.name, "--", entry.command)
-		args = append(args, entry.args...)
-		fmt.Fprintf(env.Stderr, "  %s\n", formatDisplayCommand("codex", args))
-	} else {
-		args := []string{"mcp", "add"}
-		if entry.homeEnv != "" {
-			args = append(args, "-e", "SOFARPC_HOME="+entry.homeEnv)
-		}
-		args = append(args, "--scope", "user", entry.name, "--", entry.command)
-		args = append(args, entry.args...)
-		fmt.Fprintf(env.Stderr, "  %s\n", formatDisplayCommand("claude", args))
-	}
+	fmt.Fprintf(env.Stderr, "  %s\n", formatDisplayCommand(host, hostAddArgs(host, entry, "user")))
 	return 1
 }
 

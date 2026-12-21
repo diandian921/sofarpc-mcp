@@ -23,10 +23,10 @@ function Show-Usage {
 @"
 Usage: install.ps1 [-Version vX.Y.Z] [claude|codex|all]
 
-  (no host)        Install only; do not register any host.
-  claude           Install and register the MCP server with Claude Code.
-  codex            Install and register the MCP server with Codex.
-  all              Install and register both.
+  (no host)        Install the binary or upgrade existing managed Skills.
+  claude           Install MCP and its Skill for Claude Code.
+  codex            Install MCP and its Skill for Codex.
+  all              Install MCP and its Skill for both hosts.
   -Version TAG     Pin a release tag instead of resolving the latest.
 "@
 }
@@ -66,7 +66,7 @@ $ScriptDir = if ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocatio
 if ($ScriptDir) {
   $RepoRoot = Split-Path -Parent $ScriptDir
   if ((Test-Path (Join-Path $RepoRoot "cmd/sofarpc")) -and (Get-Command go -ErrorAction SilentlyContinue)) {
-    try { $BinVersion = (git -C $RepoRoot describe --tags --match 'v*' --always 2>$null) } catch { $BinVersion = "dev" }
+    try { $BinVersion = (git -C $RepoRoot describe --tags --match 'v*' --always --dirty 2>$null) } catch { $BinVersion = "dev" }
     if (-not $BinVersion) { $BinVersion = "dev" }
     $BuildDir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([System.Guid]::NewGuid())) -Force
     $Cli = Join-Path $BuildDir "sofarpc.exe"

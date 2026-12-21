@@ -1,155 +1,76 @@
 ---
 name: using-sofarpc
-description: Use when invoking any SofaRPC service from this machine — calling any mcp__sofarpc__* tool (sofarpc_invoke / sofarpc_invoke_plan / sofarpc_describe / sofarpc_probe / sofarpc_resolve / sofarpc_doctor), selecting project/profile/server endpoint config, looking up a Java Facade method signature, composing an invoke payload, decoding a SOFA bolt error such as INVOKE_FAILED / CONNECT_FAILED / no provider, or troubleshooting a probe/ping result.
+description: Use for SofaRPC or Java Facade requests, including local previews, project/profile/server selection, signatures, payloads, business results, BOLT errors and any sofarpc_* tool. 适用于 SOFARPC 接口查询、跨环境选址、只做本地预览、核对请求正文、真实调用和业务结果判读。
 ---
 
 # Using SofaRPC
 
-## 三条不能忘的真相
+先确认用户要查看签名、预览请求、排查连通性，还是执行真实调用。**只要求预览时，停在本地，不调用 `sofarpc_probe` 或 `sofarpc_invoke`。** 以当前会话实际提供的工具、参数和返回字段为准。关闭配置写入的 `--disable-config-write` 仍允许探测和调用。
 
-1. **invoke 之前必先 describe**(只要 workspace 配过)—— 别靠猜方法名,也别现场 grep Java 源码
-2. **probe / ping 通 ≠ service 在那台机器上发布** —— 它只验 bolt 握手
-3. **`ok:true` ≠ 业务成功** —— envelope 层和业务层是两层,要分开判
+## 选定环境，再准备请求
 
-## Endpoint 选择
+1. 用 `sofarpc_resolve` 解析指定的 `server` 或 `project` + `profile`。检查 `data.project`、`data.profile` 和 `data.endpoint.address`。多环境下仅传项目可能选中 `activeProfile`。如果没有选出目标或与用户意图不符，先用 `sofarpc_config_list` 查候选，仍有歧义就停下确认。
+2. 将返回的 **`data.server` 作为后续工具的 `server`**。不要按名称拼接或退回仅传项目。例如从 `demo` + `green` 解析出 `demo-green` 后，描述、预览和调用都显式传 `server="demo-green"`。
+3. 用 `sofarpc_describe` 查本地 Java 源码。未知接口全名时先传 `query` 搜索，再用 `service` 和可选的 `method` 核对签名、参数名和 DTO。目标字段支持 `project`、`server`，不传 `profile`。示例值只是占位符。
+4. 首次调用或参数复杂时先用 `sofarpc_invoke_plan`。核对 `data.plan` 中的 server、profile、endpoint、paramTypes、orderedArguments、序列化选择和警告。它在本地生成计划，既不发包，也无法发现远程 provider 或反查远端签名。
+5. 仅在用户要求真实调用且目标、参数都已核实时使用 `sofarpc_invoke`，沿用同一 server、参数和 attachments。执行会重新生成计划，预览不会锁定地址或源码。配置、源码或输入有变化时先重新解析并预览。
 
-配置 v2 使用 Spring profile 风格:每个 project 下有自己的 `profiles` 和
-`activeProfile`。优先用 `project + profile` 指定环境;只给 `project` 时会走
-该项目的 `activeProfile`。旧的 `server` 名仍可用,但它只是兼容入口,通常由
-`<project>-<profile>` 派生,例如 `salesfundmp-test`。
+配置 v2 的首个 profile 默认成为 activeProfile。以后新增 profile 通常不切换默认值。看保存结果的 `activeProfile` 和 `warning`。只为本次调用选环境时不要改配置。确需更改默认环境时使用 `sofarpc project use <project> <profile>` 或保存时显式指定 `setActive=true`。
 
-同一次排查里,`resolve`、`probe`、`describe`、`invoke_plan`、`invoke` 要使用同一个
-endpoint 选择方式。不要先 probe `salesfundmp-test`,再 invoke 只传 `project` 而误走
-另一个 `activeProfile`。
+## 本地诊断与网络证据
 
-保存 server/profile 时注意:**首个 profile 会自动成为该项目的 activeProfile**,
-之后保存的 profile 不会改变它(save_server 的输出带 `activeProfile` / `warning`
-字段提示)。切换默认环境用 `sofarpc project use <project> <profile>`,或
-save_server 时传 `setActive=true`。
+- `sofarpc_doctor` 检查本地配置、目标选择和源码索引，查看 `data.checks` 的失败和跳过项。首次扫描可能较慢，源码变化会触发索引更新，无需预热 daemon。
+- 找不到接口、方法或 DTO 字段时，先检查 workspaceRoot、servicePrefixes、源码版本和外部父类。缺源码时从接口契约或提供方取得准确签名，不能靠本地预览猜签名。
+- 需要且允许网络诊断时才用 `sofarpc_probe` 或 CLI `ping`。成功只证明 TCP 端口可达，不做 BOLT 握手，不能确认 SOFA 进程、接口发布或业务执行。`service` 仅用于标记。显式 `address` 会绕过配置选址，使用已解析的 server 时不要传 address。
+- 遇到 `no provider`，核对选中的环境、地址、接口全名和实际发布记录。本地源码和 TCP 探测都不能证明该实例已发布目标接口。
 
-## 标准工作流(陌生 facade 必走这五步)
+## 参数和请求上下文
 
-| 步 | 工具 | 目的 |
-|---|---|---|
-| 1 | `sofarpc_resolve` | 确认 project/profile/server 配好,拿到 endpoint |
-| 2 | `sofarpc_describe`(`service=<FQN>`) | 拿 method 列表 + paramTypes + DTO fields |
-| 3 | `sofarpc_probe`(可选) | 确认 IP 可达;但**不能**当作 service 一定能调 |
-| 4 | `sofarpc_invoke_plan` | 渲染 plan,确认 paramTypes / args 没写错(不发请求) |
-| 5 | `sofarpc_invoke` | 真打 |
-
-**跳过 step 2 几乎一定撞墙**:method 名 camelCase 猜错、`List<Long>` 泛型擦除、DTO 漏必填字段。撞了再重做,白浪费一个 invoke 周期。
-
-## probe 的真相
-
-`sofarpc_probe` 只验:
-- TCP 握手能不能完成
-- bolt 协议握手是否成功
-- 远端 IP 上有 SOFA 进程
-
-它**不验** service 名是否在那台机器上发布。常见踩坑:同集群里 A 机器有 SOFA 进程但只发了 service X,你 probe A 通了就以为 service Y 也能调 —— 直到 invoke 拿到 `INVOKE_FAILED: no provider`。
-
-**判定 service 真可达的唯一方法**:真的 invoke 一次(或 `sofarpc_invoke_plan` 看是否能 resolve 到 provider)。
-
-## 业务错误的双层
-
-```
-{
-  "ok": true,                         ← envelope 层(bolt 通了、调到 method 了)
-  "data": {
-    "result": {
-      "success": false,               ← 业务层
-      "errorMsg": "用户不存在"         ← 业务错误在这
-    }
-  }
-}
-```
-
-判 success 的正确写法:
-
-```bash
-jq -e '.ok and (.data.result.success // (.data.result.errorMsg | not))' response.json
-```
-
-千万**不要**只看 `.ok` 就上报"调用成功"。
-
-## 没有 daemon:一次性成本在 schema 索引
-
-纯 Go 进程内直连 BOLT,没有常驻 daemon,invoke 本身几乎无启动开销。 唯一的一次性成本在 **schema 索引**:首次 `sofarpc_describe` 会扫描整个 `workspaceRoot` 的 Java 源码并缓存到 `~/.sofarpc/cache/schema/`,大 workspace 第一次慢一点,之后命中缓存。
-
-- 源码改了 → 缓存按内容指纹自动失效重建,不用手动清
-- "先 resolve 暖 daemon""第一次 invoke 加大 timeout" 是旧 Java sidecar 时代的事,已不适用
-
-## describe 的局限(决定退化路径)
-
-- describe 走**本地 Java 源码扫描**(`workspaceRoot/src/main/java/**/*.java`),不是 provider 反射
-- **跨团队、没拿到对方源码** → describe 用不了 → 退化:`sofarpc_invoke_plan` 看错误码反向探签名,或者去问对方
-- **注册中心反射这条路不可用** —— 办公网常连不到 nacos / zk,所以**不要**建议走"从注册中心拿 metadata"
-- 外部 jar 里的父类字段本地源码看不到,可能漏字段;describe 给空 fields 时**先怀疑工具,再怀疑接口**
-
-## 写 payload
-
-两种形态,优先第一种:
-
-- **named arguments**(describe 能解析签名时):`arguments` 按参数名给普通 JSON 值,系统用本地源码推断参数顺序和 Java 类型,不用手写类型
-- **exact**(describe 缺失 / 重载歧义时):`paramTypes` + `orderedArguments` 显式给全
-
-复杂 / 嵌套 payload 先用 `sofarpc_invoke_plan` 跑一遍,确认 plan 里 paramTypes、orderedArguments、Java 类型都对,再 `sofarpc_invoke` 真打。 别靠猜类型硬拼。
-
-## 序列化格式:跟随服务声明
-
-服务实现类上写了 `@SofaService(... bindings = @SofaServiceBinding(bindingType = "bolt", serializeType = "json"))` 时,工具自动用 JSON 调;其余情况用 Hessian2。看 `sofarpc_describe` 的 `description.publish`、`sofarpc_invoke_plan` 的 `serializeType` / `jsonBody`、invoke 结果的 `meta.serialization`。
-
-- 声明了 json 却回落 Hessian2:`meta.serialization.warnings` 里的 `SERIALIZATION_JSON_NOT_ADMITTED` 写明原因(同名重载、返回 void、参数是 Object / 裸集合 / 父类无源码的 DTO 等)。这类方法用 Hessian2 调,返回对象含 `java.net.URL` 等黑名单类型时会"服务端已执行、回包失败"。
-- JSON 时字段名按你写的原样发送,服务端 Jackson 会对类型不符的值宽松转换(小数截成整数、数字当枚举序号),invoke 前先看 `jsonBody`。
-- JSON 时声明为 `BigDecimal` 的参数和字段,工具会把数字自动改成十进制字符串发(`jsonBody` 里能看到),位数不会丢;声明为 `double`/`float` 的照常按数字发。
-- JSON 结果是业务 JSON 原样,大整数精确,远端报错只剩一句消息。
-
-## 请求上下文 / attachments
-
-`attachments` 是 SOFARPC request baggage,服务端用
-`RpcInvokeContext.getContext().getRequestBaggage(key)` 读取。值必须是字符串。
-
-- **本次请求上下文**(traceId、requestId、临时灰度、临时租户)放在
-  `sofarpc_invoke_plan` / `sofarpc_invoke` 入参的 `attachments`。
-- **稳定默认值**(固定租户、环境标识、调用来源)才放到 server/profile 配置里的
-  `attachments`。
-- 最终发送时会合并:配置默认 attachments + 调用级 attachments;同名 key 由调用级覆盖。
-
-调用示例:
+能解析签名时优先按参数名传普通 JSON `arguments`。重载或缺源码且已知准确签名时用 `paramTypes` + `orderedArguments`，不要混用两种参数形式。下例为虚构的预览输入。
 
 ```json
 {
-  "server": "user-test",
-  "service": "com.example.UserService",
-  "method": "getUser",
-  "paramTypes": ["java.lang.String"],
-  "orderedArguments": ["u001"],
-  "attachments": {
-    "traceId": "trace-001",
-    "tenant": "blue"
-  }
+  "server": "demo-green",
+  "service": "example.UserService",
+  "method": "find",
+  "arguments": {"id": "42"},
+  "attachments": {"traceId": "trace-001", "tenant": "green"}
 }
 ```
 
-## 反 pattern(看到立刻 stop)
+`attachments` 为字符串键值的 SOFARPC request baggage，服务端可用 `RpcInvokeContext.getContext().getRequestBaggage(key)` 读取。调用级同名键覆盖 server/profile 默认值。临时租户、灰度标记、traceId 和 requestId 仅随本次预览和调用传入。配置明文保存，只放稳定默认值。预览中附件值已脱敏，不能据此核实真实值。
 
-- ❌ 不 describe 直接 invoke,靠猜方法名
-- ❌ 看 `ok:true` 就上报 "调用成功"
-- ❌ 看 `probe reachable:true` 就断言 service 一定能调
-- ❌ 只凭 `server` 名猜环境,不看 `profile` / `activeProfile`
-- ❌ 复杂 payload 不过 `sofarpc_invoke_plan` 就直接 invoke
-- ❌ 把 traceId / requestId 这类一次性上下文写进 config attachments
-- ❌ describe 报错就改去 grep 源码 —— 先检查 `workspaceRoot` 配置
-- ❌ "service 找不到" → 想去查注册中心 —— 办公网连不上,放弃这条路
-- ❌ `error.details.executionState: "unknown"` 时直接再调一次 —— 请求可能已在服务端执行(尤其写操作),先拿 `boltRequestId` / `meta.serialization.traceId` 查服务端日志或业务记录
-- ❌ 想给调用加参数切换 JSON / Hessian2 —— 没有这个参数,格式只跟随服务的 `@SofaService` 声明
+## 按实际版本核对序列化
 
-## 红灯自检
+- v0.1.2-beta.3 走 Hessian2，没有 beta.4 的自动 JSON 选择和预览字段。缺少版本证据时按当前工具输出说明已知能力。
+- v0.1.2-beta.4 读取本地实现类直接声明的 `@SofaService` BOLT 绑定。声明 JSON 且通过方法准入时用 JSON，其余走 Hessian2。看 `data.description.publish`、`data.plan.serializeType`、`serializeTypeSource`、`warnings` 和实际调用的 `meta.serialization`。不传自定义格式参数，不自动换格式重发。
+- 重载、void、裸集合或缺少父类源码等可能触发 `SERIALIZATION_JSON_NOT_ADMITTED`。核对回退原因。即使业务已执行，Hessian2 回包也可能因对象类型限制而失败。
+- JSON 调用先核对 `data.plan.jsonBody` 的字段和类型。声明为 BigDecimal 的数字按十进制字符串发送，浮点数仍按数字发送。服务端可能做宽松类型转换。JSON 返回保留业务键，远端异常可能只有消息。
 
-出现以下任意一种,**回到 step 2 重新 describe**:
+## 分开报告工具、执行和业务结果
 
-- `INVOKE_FAILED: no provider`
-- `METHOD_AMBIGUOUS`
-- `ARGUMENT_TYPE_MISMATCH`
-- `SERVICE_NOT_FOUND`
-- 业务层 `success:false` 且 errorMsg 提示 "参数缺失 / 参数错误"
+先读 MCP 的 `isError` 和 `structuredContent` 中的 `ok`、`code`、`error`。没有工具结果时保留协议错误或取消信息。工具成功不代表业务成功，错误文案缺失也不能推断成功。
+
+- `ASSERTION_FAILED` 表示已经收到回包。单独报告断言失败，查看 `data.assertions` 及 `data.result` 判断业务结果，不能为取更多字段重复执行写操作。
+- `resultPath` 可能隐藏根级标志。检查 `data.resultPathMatched` 和 `data.resultTruncated`，不能把子对象的标志当成整个调用的结果。需要根级标志时，在首次请求前保留它或为它设置断言。
+- 按接口契约解释业务返回。仅对根对象使用布尔型 `success` 的接口，显式 false 即失败，缺失、类型不符或证据不足为未知。其他接口按各自契约判定。
+
+以下 jq 过滤器只输出**业务状态**。输入为 `sofarpc_invoke` 的 `structuredContent`，可将过滤器保存为 `status.jq` 并执行 `jq -r -f status.jq response.json`。读取输出的 success、failure 或 unknown，不能把 jq 的退出码当成业务结果。
+
+```jq
+if (.ok == true or (.ok == false and .code == "ASSERTION_FAILED"))
+   and (.data | type == "object")
+   and (.data | has("resultPathMatched") | not)
+   and (.data.result | type == "object")
+then
+  if .data.result.success == true then "success"
+  elif .data.result.success == false then "failure"
+  else "unknown" end
+else "unknown" end
+```
+
+## 调用失败后的处理
+
+1. 查看 `error.details.executionState`。当值为 `notSent` 时，传输层尚未尝试写出。修正配置或输入后先重新预览。
+2. 值为 `unknown`、旧版缺少状态且无法排除已发送、超时或取消后没有完整结果时，**不要自动重发**。用可用的 `error.details.boltRequestId`、`meta.serialization.traceId`、业务流水号核对服务端日志或业务记录。无法核实时明确报告执行状态未知。
+3. `error.nextTool` 和 `error.recovery` 是诊断建议。根据用户允许的范围选择本地检查或网络诊断。写入和其他有副作用的操作需先核对执行记录与幂等性。

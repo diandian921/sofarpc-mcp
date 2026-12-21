@@ -42,6 +42,7 @@ func TestFailureNextToolNeverPointsBackAtItself(t *testing.T) {
 		args map[string]any
 	}{
 		{"sofarpc_resolve", map[string]any{"server": "missing"}},
+		{"sofarpc_resolve", map[string]any{"project": "user", "profile": "missing"}},
 		{"sofarpc_probe", map[string]any{"server": "user-test", "timeoutMs": 300}},
 		{"sofarpc_describe", map[string]any{}},
 		{"sofarpc_invoke", map[string]any{"server": "missing", "service": "com.example.S", "method": "m"}},

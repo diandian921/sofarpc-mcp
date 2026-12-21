@@ -25,7 +25,7 @@ var describeInputSchema = json.RawMessage(`{
   "additionalProperties": false,
   "properties": {
     "project": {"type": "string", "description": "Optional project name. Required when multiple projects are configured and server is omitted."},
-    "server": {"type": "string", "description": "Optional server name used to infer the bound project."},
+    "server": {"type": "string", "description": "For a specific environment, pass data.server from sofarpc_resolve to select the bound project. Omit profile."},
     "query": {"type": "string", "description": "Natural language or identifier query for search mode."},
     "service": {"type": "string", "description": "Service interface FQN for describe mode."},
     "method": {"type": "string", "description": "Optional method filter for describe mode."},

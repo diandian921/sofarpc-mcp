@@ -59,6 +59,9 @@ func TestProbeUnreachableAddress(t *testing.T) {
 	if !res.IsError || env.Code != app.CodeConnectFailed {
 		t.Fatalf("dead port must be CONNECT_FAILED, got %+v", env)
 	}
+	if summary, _ := res.Meta["summary"].(string); !strings.Contains(summary, env.Code) {
+		t.Errorf("failed probe summary should include %s, got %q", env.Code, summary)
+	}
 	if env.Error == nil || env.Error.NextTool != "sofarpc_doctor" {
 		t.Errorf("failed probe must route recovery to sofarpc_doctor, got %+v", env.Error)
 	}

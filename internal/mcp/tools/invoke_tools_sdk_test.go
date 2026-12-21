@@ -130,10 +130,12 @@ func TestInvokeConnectFailureAndProgress(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var progresses []float64
+	var messages []string
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "t", Version: "0"}, &mcpsdk.ClientOptions{
 		ProgressNotificationHandler: func(_ context.Context, req *mcpsdk.ProgressNotificationClientRequest) {
 			mu.Lock()
 			progresses = append(progresses, req.Params.Progress)
+			messages = append(messages, req.Params.Message)
 			mu.Unlock()
 		},
 	})
@@ -159,6 +161,9 @@ func TestInvokeConnectFailureAndProgress(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("invoke against a dead endpoint must be isError: %+v", env)
 	}
+	if summary, _ := res.Meta["summary"].(string); !strings.Contains(summary, env.Code) {
+		t.Errorf("failed invoke summary should include %s, got %q", env.Code, summary)
+	}
 	if !strings.HasPrefix(env.RequestID, "invoke-") {
 		t.Errorf("requestId should be invoke-prefixed, got %q", env.RequestID)
 	}
@@ -178,8 +183,12 @@ func TestInvokeConnectFailureAndProgress(t *testing.T) {
 	for {
 		mu.Lock()
 		got := append([]float64(nil), progresses...)
+		text := strings.Join(messages, " ")
 		mu.Unlock()
 		if has(got, 1.0) || time.Now().After(deadline) {
+			if strings.Contains(text, "response decoded") {
+				t.Errorf("connection failure cannot have a decoded response: %s", text)
+			}
 			if !has(got, 0.25) || !has(got, 1.0) {
 				t.Errorf("invoke should emit staged progress including 0.25 and 1.0, got %v", got)
 			}

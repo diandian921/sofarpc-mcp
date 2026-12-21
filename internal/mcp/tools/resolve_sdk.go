@@ -15,7 +15,7 @@ func AddResolve(srv *mcpsdk.Server, appSvc *app.Service, stderr io.Writer) {
 	srv.AddTool(&mcpsdk.Tool{
 		Name:         "sofarpc_resolve",
 		Title:        "SofaRPC Resolve",
-		Description:  "Resolve the configured project, server, and invocation endpoint without touching the network.",
+		Description:  "Resolve an explicit server or project and profile locally. Project alone can select activeProfile. Confirm data.endpoint and reuse data.server across tools. If no server is selected or the target is unclear, stop and disambiguate.",
 		Annotations:  &mcpsdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(false)},
 		InputSchema:  resolveInputSchema,
 		OutputSchema: resolveOutputSchema,

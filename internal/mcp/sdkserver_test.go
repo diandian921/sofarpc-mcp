@@ -95,6 +95,21 @@ func TestSDKAllToolsListed(t *testing.T) {
 		}
 	}
 
+	// Hosts can see tools/list without loading the skill or workflow prompt.
+	for name, hint := range map[string]string{
+		"sofarpc_probe":       "TCP reachability only",
+		"sofarpc_doctor":      "without connecting",
+		"sofarpc_invoke_plan": "No request is sent",
+		"sofarpc_invoke":      "ASSERTION_FAILED",
+	} {
+		if tool := got[name]; tool != nil && !strings.Contains(tool.Description, hint) {
+			t.Errorf("%s description missing %q: %s", name, hint, tool.Description)
+		}
+	}
+	if probe := got["sofarpc_probe"]; probe != nil && strings.Contains(probe.Description, "sofarpc_invoke_plan") {
+		t.Error("probe must not recommend a local plan to verify a remote provider")
+	}
+
 	// Read-only tools must advertise the *bool hints (destructive/openWorld) as an
 	// explicit false: the SDK omits nil pointers and clients default those hints to
 	// true, which would wrongly mark a local read-only tool as open-world.
@@ -115,7 +130,7 @@ func TestSDKAllToolsListed(t *testing.T) {
 func TestServerInstructionsIncludeFailurePath(t *testing.T) {
 	cs := connectSDK(t, true)
 	instructions := cs.InitializeResult().Instructions
-	for _, want := range []string{"nextTool", "recovery", "sofarpc_doctor", "sofarpc_probe"} {
+	for _, want := range []string{"nextTool", "recovery", "sofarpc_doctor", "sofarpc_probe", "executionState", "business success"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("initialize instructions missing %q; got: %s", want, instructions)
 		}
@@ -542,7 +557,7 @@ func TestInvokeWorkflowPromptGet(t *testing.T) {
 			text += tc.Text
 		}
 	}
-	for _, want := range []string{"look up user u001", "sofarpc_resolve", "sofarpc_invoke_plan", "nextTool"} {
+	for _, want := range []string{"look up user u001", "sofarpc_resolve", "sofarpc_invoke_plan", "nextTool", "data.server", "ASSERTION_FAILED", "executionState"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("workflow message missing %q; got:\n%s", want, text)
 		}

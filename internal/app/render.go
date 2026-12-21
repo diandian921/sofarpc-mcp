@@ -57,7 +57,7 @@ type recoveryAdvice struct {
 var adviceByKind = map[ErrorKind]recoveryAdvice{
 	ErrProjectNotFound:      {"sofarpc_config_list", "Call sofarpc_config_list to see configured projects, or sofarpc_config_save_project to add one."},
 	ErrServerNotFound:       {"sofarpc_config_list", "Call sofarpc_config_list to see configured servers, or sofarpc_config_save_server to add one."},
-	ErrEndpointNotFound:     {"sofarpc_resolve", "More than one server matched. Pass an explicit server, or call sofarpc_resolve to pick one."},
+	ErrEndpointNotFound:     {"sofarpc_resolve", "Check error.details.candidates and use sofarpc_resolve to confirm the intended server. Stop if the target is unclear."},
 	ErrServiceNotFound:      {"sofarpc_describe", "Call sofarpc_describe with query=... to find the service interface FQN."},
 	ErrMethodNotFound:       {"sofarpc_describe", "Call sofarpc_describe with the service to list its methods and parameter types."},
 	ErrMethodAmbiguous:      {"sofarpc_describe", "Overloaded method: pass paramTypes to disambiguate (candidates are in error.details.candidates)."},
@@ -69,13 +69,13 @@ var adviceByKind = map[ErrorKind]recoveryAdvice{
 // fallback deliberately names no tool: without a kind it is a local argument
 // problem (bad/unknown fields), and no other tool fixes the caller's arguments.
 var adviceByCode = map[string]recoveryAdvice{
-	CodeConnectFailed:               {"sofarpc_probe", "Call sofarpc_probe to check the server address is reachable."},
-	CodeRPCTimeout:                  {"sofarpc_probe", "Call sofarpc_probe to check the server address is reachable."},
-	CodeBadRequest:                  {"", "Fix the tool arguments to match the input schema (see error.message), then retry the same tool."},
-	CodeAssertionFailed:             {"", "The RPC succeeded but an assertion failed: compare expected vs actual in data.assertions and inspect data.result (set rawResult=true for the full Java object), then adjust the assertions or arguments."},
-	CodeInvokeFailed:                {"sofarpc_doctor", "Call sofarpc_doctor to diagnose config, source schema, and connectivity."},
-	CodeCanceled:                    {"", "The request was canceled before completion; re-issue it if that was not intended."},
-	CodeInternalError:               {"sofarpc_doctor", "Call sofarpc_doctor to diagnose config, source schema, and connectivity."},
+	CodeConnectFailed:               {"sofarpc_probe", "If network checks are allowed, use sofarpc_probe on the same server to test TCP reachability only."},
+	CodeRPCTimeout:                  {"sofarpc_probe", "A timeout alone cannot establish execution. If allowed, sofarpc_probe checks TCP reachability only."},
+	CodeBadRequest:                  {"", "Check error.message and correct the arguments against this tool's input schema."},
+	CodeAssertionFailed:             {"", "An RPC response arrived. Inspect data.assertions and data.result separately for assertion and business outcomes. Do not repeat the call to fetch more fields."},
+	CodeInvokeFailed:                {"sofarpc_doctor", "Use sofarpc_doctor to check local configuration and source schema."},
+	CodeCanceled:                    {"", "Check error.details.executionState. If sending cannot be ruled out, verify business records before any retry."},
+	CodeInternalError:               {"sofarpc_doctor", "Use sofarpc_doctor to check local configuration and source schema."},
 	appconfig.CodeConfigInvalid:     {"sofarpc_doctor", "Call sofarpc_doctor to inspect the configuration problem."},
 	appconfig.CodeConfigUnsupported: {"sofarpc_doctor", "Call sofarpc_doctor to inspect the configuration problem."},
 }
@@ -85,23 +85,27 @@ var adviceByCode = map[string]recoveryAdvice{
 // nextTool, no recovery) means there is no specific guidance. When the request
 // may already have reached the server, the advice warns against resending.
 func adviceFor(code string, details map[string]interface{}) recoveryAdvice {
-	if kind, _ := details["kind"].(string); kind != "" {
-		if advice, ok := adviceByKind[ErrorKind(kind)]; ok {
-			return advice
-		}
-	}
 	advice := adviceByCode[code]
+	kind, _ := details["kind"].(string)
+	if specific, ok := adviceByKind[ErrorKind(kind)]; ok {
+		advice = specific
+	}
+	// An explicitly requested profile was not found. Resolving the same
+	// selector again would loop, and dropping it may select another target.
+	if profile, _ := details["profile"].(string); kind == string(ErrEndpointNotFound) && profile != "" {
+		advice = recoveryAdvice{"sofarpc_config_list", "Check the requested profile against sofarpc_config_list. Do not fall back to the default environment."}
+	}
 	if state, _ := details["executionState"].(string); state == ExecutionStateUnknown {
 		advice = unknownExecutionAdvice(code, advice)
 	}
 	return advice
 }
 
-const unknownExecutionWarning = "The request may have reached the server and the business method may have run: do not re-send it automatically; check server-side logs or business records first (details.boltRequestId, meta.serialization.traceId)."
+const unknownExecutionWarning = "The business method may have run. Please do not re-send it automatically. Check server logs or business records first (error.details.boltRequestId, meta.serialization.traceId when available)."
 
 func unknownExecutionAdvice(code string, advice recoveryAdvice) recoveryAdvice {
 	if code == CodeCanceled {
-		return recoveryAdvice{recovery: "The call was canceled after the request was written. " + unknownExecutionWarning}
+		return recoveryAdvice{recovery: "The call was canceled after a write attempt. " + unknownExecutionWarning}
 	}
 	if advice.recovery == "" {
 		advice.recovery = unknownExecutionWarning
@@ -159,11 +163,10 @@ func RenderProbe(probe ProbeResult) Result {
 		}
 		resultErr := newResultError(code, probe.Error.Message, probe.Error.Cause, probe.Error.Details)
 		// The connect/timeout advice says "call sofarpc_probe" — correct from other
-		// tools, but a failed probe must never point back at itself; doctor owns
-		// the deeper config/connectivity diagnosis.
+		// tools, but a failed probe must never point back at itself.
 		if resultErr.NextTool == "sofarpc_probe" {
 			resultErr.NextTool = "sofarpc_doctor"
-			resultErr.Recovery = "Call sofarpc_doctor to check config and connectivity, and verify the configured address/port is correct."
+			resultErr.Recovery = "Verify the address and port. For configured servers, sofarpc_doctor checks local configuration without dialing the endpoint."
 		}
 		return Result{
 			OK:    false,

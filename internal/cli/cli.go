@@ -34,10 +34,16 @@ func Run(args []string, env Env) int {
 		return runServer(args[1:], env)
 	case "install":
 		return runInstall(args[1:], env)
+	case "uninstall":
+		return runUninstall(args[1:], env)
+	case "doctor":
+		return runDoctor(args[1:], env)
 	case "self-install":
 		return runSelfInstall(args[1:], env)
 	case "setup":
 		return runSetup(args[1:], env)
+	case "skill":
+		return runSkill(args[1:], env)
 	case "mcp":
 		return runMCP(args[1:], env)
 	case "version", "--version", "-v":
@@ -84,12 +90,16 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, `sofarpc — MCP-first SofaRPC CLI
 
 Usage:
-  sofarpc install [claude|codex|all]   Install the binary and (optionally) register it with hosts.
+  sofarpc install [claude|codex|all] [--from FILE] [--allow-downgrade]
+                                       Install MCP and its Skill. Omit hosts to upgrade existing installations.
+  sofarpc uninstall [claude|codex|all] Remove managed registrations and Skills. Keep config and cache.
+  sofarpc doctor [claude|codex|all]    Check installed Skills and report conflicting copies.
   sofarpc ping <host:port|server>      Probe a target TCP address.
   sofarpc project add|list|use|remove  Manage local source projects.
   sofarpc server add|list|remove       Manage configured RPC servers.
-  sofarpc self-install [flags]         (advanced) Place the binary into ~/.sofarpc/bin only.
+  sofarpc self-install [flags]         (advanced) Install the binary and refresh managed Skills.
   sofarpc setup claude|codex|all       (advanced) Register the MCP server with agent hosts.
+  sofarpc skill export --root DIR     (advanced) Export the embedded Skill to a skills directory.
   sofarpc mcp                          Run the stdio MCP server (invoked by hosts).
   sofarpc version                      Print build version.
 `)

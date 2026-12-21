@@ -35,9 +35,13 @@ func AddInvoke(srv *mcpsdk.Server, appSvc *app.Service, stderr io.Writer) {
 		notifyProgress(ctx, req, "invoking remote method", 0.5)
 		result := app.RenderExecution(appSvc.ExecuteInvocation(ctx, plan))
 		result.RequestID = app.NewRequestID("invoke")
+		if !result.OK {
+			notifyProgress(ctx, req, result.Code, 1.0)
+			return result, "Invoke returned " + result.Code + ". Check execution and business status separately."
+		}
 		notifyProgress(ctx, req, "response decoded", 0.8)
 		notifyProgress(ctx, req, "done", 1.0)
-		return result, "Invoke completed."
+		return result, "RPC response decoded. Check the business result against the method contract."
 	}))
 }
 
@@ -48,7 +52,7 @@ func AddInvokePlan(srv *mcpsdk.Server, appSvc *app.Service, stderr io.Writer) {
 	srv.AddTool(&mcpsdk.Tool{
 		Name:         "sofarpc_invoke_plan",
 		Title:        "SofaRPC Invoke Plan",
-		Description:  "Resolve and validate a SofaRPC invocation (endpoint, method signature, argument encoding, wire format) without sending any request — it can never reach the remote service. plan.serializeType and plan.serializeTypeSource show the chosen format; for JSON, plan.jsonBody is the exact request body. Takes the same arguments as sofarpc_invoke; run it first for complex or first-time payloads, then call sofarpc_invoke with the identical arguments.",
+		Description:  "Local preview only. No request is sent and remote availability is unknown. Check data.plan.endpoint, signature, arguments, serializeType, serializeTypeSource and warnings. For JSON, jsonBody shows the request body. A real sofarpc_invoke rebuilds the plan. Only if requested, reuse the same explicit server, arguments and attachments.",
 		Annotations:  &mcpsdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(false)},
 		InputSchema:  invokePlanInputSchema,
 		OutputSchema: invokePlanOutputSchema,
