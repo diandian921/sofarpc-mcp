@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           # golangci-lint-action keeps its own build/analysis cache; disabling
@@ -48,7 +48,7 @@ jobs:
       RACE: ${{ matrix.os != 'windows-11-arm' && '-race' || '' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           architecture: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
