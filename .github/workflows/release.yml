@@ -27,7 +27,7 @@ jobs:
         with:
           # Keep full history for generated release notes and tag verification.
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
