@@ -331,7 +331,7 @@ JSON-RPC 协议层使用官方 `modelcontextprotocol/go-sdk`(stdio 传输、生�
 
 ## 测试
 
-纯 Go 测试套件会在 CI 中运行（`.github/workflows/ci.yml`：`gofmt` + `go build` + `go vet` + `go test -race` + BOLT oracle），也可以在 repo root 本地运行：
+CI 和发布任务在 Linux、macOS、Windows 的 amd64 和 arm64 上分别执行构建、MCP 自检、`go vet`、Go 测试和 BOLT 对照测试。Go 1.25 的 Windows ARM64 目标使用普通测试，其余五组启用 `-race`。在仓库根目录运行本机测试：
 
 ```bash
 go test ./...
@@ -339,9 +339,19 @@ go test ./...
 
 部分测试需要绑定 `127.0.0.1`。安装 `jq` 后，`go test ./skills` 会直接运行内置 Skill 的业务判读示例，缺少 `jq` 时跳过该项。
 
+Windows 上缺少创建符号链接的权限，或 Wine 报告创建成功但链接不存在时，本地测试会标明跳过的用例。CI 设置 `SOFARPC_REQUIRE_SYMLINKS=1`，此时无法创建链接会导致测试失败。要在 Windows 的 PowerShell 中复验链接保护、离线安装包校验和自卸载，请运行：
+
+```powershell
+$env:SOFARPC_REQUIRE_SYMLINKS = "1"
+go test -count=1 -v ./internal/cli
+pwsh -NoProfile -File ./scripts/test-install.ps1
+```
+
+在没有 Go 的 Windows 测试环境中，可追加 `-PrebuiltBinary .\sofarpc.exe -ExpectedArch arm64` 使用可信的交叉编译程序。x64 环境改用 `amd64`。脚本在临时目录构造测试包，替代网络下载，核对安装器请求的架构、错误校验和拦截、安装文件摘要、MCP 自检和卸载清理。
+
 ### 发布制品检查
 
-Linux CI 和发布任务要求安装 `jq`，以确保实际运行 Skill 中的业务判读示例。常规 Go 测试也覆盖双环境预览和 MCP Skill 资源。CI 抽查 Linux 和 Windows 的 amd64 发布包，发布任务检查全部六种平台组合。
+Linux CI 要求安装 `jq`，以确保实际运行 Skill 中的业务判读示例。常规 Go 测试也覆盖双环境预览和 MCP Skill 资源。CI 和发布任务都校验六种平台组合的压缩包及 MCPB。发布任务在六组平台测试全部通过后才打包上传。
 
 在 macOS 或 Linux 仓库根目录运行以下命令可在空目录中复验本次构建。验证脚本依赖 Python 3.9+ 和 Go，会执行本机平台的程序，仅用于可信的本地构建。
 

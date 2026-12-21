@@ -3,8 +3,11 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/diandian921/sofarpc-mcp/internal/app"
@@ -66,6 +69,34 @@ func TestSkillCheckAndExport(t *testing.T) {
 	}
 }
 
+// Some Wine versions report success without creating a link. Check the
+// fixture before running the installer, including for dangling links.
+func makeSkillSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	const privilegeNotHeld = syscall.Errno(1314) // Windows ERROR_PRIVILEGE_NOT_HELD
+	optional := runtime.GOOS == "windows" && os.Getenv("SOFARPC_REQUIRE_SYMLINKS") != "1"
+	if optional && errors.Is(err, privilegeNotHeld) {
+		t.Skipf("Windows symlink privilege unavailable: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	if optional && os.IsNotExist(err) {
+		t.Skipf("symlink creation reported success but Lstat found no link: %v", err)
+	}
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("invalid symlink fixture %s: %v, %v", link, info, err)
+	}
+	// Never skip a failed check after the operation under test.
+	t.Cleanup(func() {
+		if got, err := os.Readlink(link); err != nil || got != target {
+			t.Errorf("expected %s to still link to %s, got %q (%v)", link, target, got, err)
+		}
+	})
+}
+
 func TestSkillPreservesExistingContent(t *testing.T) {
 	for _, kind := range []string{"different", "extra", "empty", "linked-file", "linked-dir"} {
 		t.Run(kind, func(t *testing.T) {
@@ -74,9 +105,7 @@ func TestSkillPreservesExistingContent(t *testing.T) {
 			file := filepath.Join(dir, "SKILL.md")
 			want := "custom"
 			if kind == "linked-dir" {
-				if err := os.Symlink(t.TempDir(), dir); err != nil {
-					t.Skip(err)
-				}
+				makeSkillSymlink(t, t.TempDir(), dir)
 			} else if err := os.Mkdir(dir, 0755); err != nil {
 				t.Fatal(err)
 			}
@@ -93,9 +122,7 @@ func TestSkillPreservesExistingContent(t *testing.T) {
 					}
 				}
 			case "linked-file":
-				if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), file); err != nil {
-					t.Skip(err)
-				}
+				makeSkillSymlink(t, filepath.Join(t.TempDir(), "missing"), file)
 			}
 			for _, action := range []string{"check", "export"} {
 				data := skillResult(t, 1, action, "--root", root)

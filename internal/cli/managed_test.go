@@ -218,12 +218,13 @@ func TestManagedPreservesExternalContent(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "linked":
-				if err := os.Rename(file, file+".orig"); err != nil {
+				// Keep the target outside the managed directory. An extra
+				// file there would independently trigger custom-file protection.
+				target := filepath.Join(t.TempDir(), "original.md")
+				if err := os.Rename(file, target); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(file+".orig", file); err != nil {
-					t.Skip(err)
-				}
+				makeSkillSymlink(t, target, file)
 			case "registration", "project":
 				want = nil
 			}

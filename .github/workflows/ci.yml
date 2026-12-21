@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -29,25 +30,41 @@ jobs:
           version: v2.12.2
 
   build-test:
-    name: build + vet + test (${{ matrix.os }})
-    # Test every advertised desktop platform for real. Windows owns installer,
-    # locking, and executable-replacement paths that cross-compilation cannot cover.
+    name: build + vet + test (${{ matrix.os }}, ${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+          - { os: macos-15-intel, arch: amd64 }
+          - { os: macos-15, arch: arm64 }
+          - { os: windows-latest, arch: amd64 }
+          - { os: windows-11-arm, arch: arm64 }
     runs-on: ${{ matrix.os }}
+    env:
+      SOFARPC_REQUIRE_SYMLINKS: '1'
+      # Go 1.25 has no Windows ARM64 race runtime.
+      RACE: ${{ matrix.os != 'windows-11-arm' && '-race' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          architecture: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
           cache: true
           # Key the module cache on both go.sum files so the oracletest
           # submodule's dependencies participate in cache invalidation.
           cache-dependency-path: |
             go.sum
             oracletest/go.sum
+      - name: Check native toolchain
+        shell: bash
+        run: |
+          go version
+          for key in GOHOSTARCH GOARCH; do
+            test "$(go env "$key" | tr -d '\r')" = "${{ matrix.arch }}"
+          done
       - name: gofmt
         shell: bash
         run: |
@@ -59,26 +76,23 @@ jobs:
           fi
       - name: Build
         run: go build ./...
-      # The project ships a Windows installer (scripts/install.ps1); keep the
-      # Windows target compiling. Pure-Go, so a cross-compile is enough.
-      - name: Build (windows/amd64)
-        shell: bash
-        run: GOOS=windows GOARCH=amd64 go build ./...
-      - name: PowerShell installer smoke
-        if: matrix.os == 'windows-latest'
+      - name: Native MCP self-test
+        run: go run ./cmd/sofarpc mcp --selftest
+      - name: Offline PowerShell installer and self-uninstall
+        if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/install.ps1 -h
+        run: ./scripts/test-install.ps1
       - name: Vet
         run: go vet ./...
       # TestBusinessResultExample skips on developer machines without jq.
       - name: Require jq for the embedded Skill examples
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: jq --version
       # Pure-Go suite. The JVM compatibility oracle (-tags hessian_oracle) is
       # intentionally excluded here: it needs a JVM and the internal alipay
       # Hessian jar, so it runs as a local pre-release gate (see README "Test").
       - name: Test
-        run: go test -race ./...
+        run: go test ${{ env.RACE }} ./...
       # The BOLT oracle checks the hand-written BOLT framing against the
       # official sofa-bolt-go library. Pure Go, isolated in its own module so
       # the sofa-bolt-go tree stays out of the main go.mod.
@@ -86,15 +100,14 @@ jobs:
         run: go vet -tags bolt_oracle ./...
         working-directory: oracletest
       - name: BOLT codec oracle (sofa-bolt-go)
-        run: go test -race -tags bolt_oracle ./...
+        run: go test ${{ env.RACE }} -tags bolt_oracle ./...
         working-directory: oracletest
       - name: Verify release archives and MCPB bundles
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && github.ref_type != 'tag'
         shell: bash
         env:
           VERSION: v0.0.0-test
           MCPB_VERSION: 0.0.0-test
-          PLATFORMS: linux/amd64 windows/amd64
         run: |
           bash scripts/package.sh
           bash scripts/build-mcpb.sh

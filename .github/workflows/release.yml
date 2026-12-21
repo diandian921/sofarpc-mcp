@@ -12,10 +12,15 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
   release:
+    needs: checks
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,20 +46,11 @@ jobs:
           if semver_is_prerelease "$version"; then
             prerelease=true
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-      - name: Gate — gofmt + vet + pure-Go suite + BOLT oracle
-        run: |
-          jq --version
-          files=$(gofmt -l .)
-          if [ -n "$files" ]; then
-            echo "gofmt required for:"; echo "$files"; exit 1
-          fi
-          go vet ./...
-          go test -race ./...
-          go -C oracletest vet -tags bolt_oracle ./...
-          go -C oracletest test -race -tags bolt_oracle ./...
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
       - name: Package release archives
         env:
           VERSION: ${{ steps.version.outputs.tag }}

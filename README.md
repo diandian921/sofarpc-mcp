@@ -349,8 +349,9 @@ Not supported (intentionally not advertised): `roots`, `sampling`, `elicitation`
 
 ## Test
 
-The pure-Go suite runs in CI (`.github/workflows/ci.yml`: `gofmt` + `go build` +
-`go vet` + `go test -race` + the BOLT oracle) and locally from the repo root:
+CI and release jobs build and run the MCP self-test, vet, Go tests and BOLT oracle
+on Linux, macOS and Windows for both amd64 and arm64. Windows ARM64 uses plain
+tests under Go 1.25. The other five targets use `-race`. Run locally from the repo root:
 
 ```bash
 go test ./...
@@ -358,9 +359,22 @@ go test ./...
 
 Some tests need permission to bind `127.0.0.1`. With `jq` installed, `go test ./skills` runs the business outcome filter embedded in the Skill. This test skips when `jq` is unavailable.
 
+Windows tests report skips when symlink privileges are missing or Wine reports
+success without creating a link. CI requires working links. To reproduce the
+strict checks and test offline archive verification and self-uninstall on Windows,
+run these commands in PowerShell:
+
+```powershell
+$env:SOFARPC_REQUIRE_SYMLINKS = "1"
+go test -count=1 -v ./internal/cli
+pwsh -NoProfile -File ./scripts/test-install.ps1
+```
+
+On a Windows test host without Go, append `-PrebuiltBinary .\sofarpc.exe -ExpectedArch arm64` for a trusted cross-build. Use `amd64` on x64 hosts. The script serves local fixtures in place of downloads and checks the requested architecture, rejection of a bad checksum, installed binary hash, MCP self-test and uninstall cleanup.
+
 ### Release artifact checks
 
-Linux CI and release jobs require `jq` so the embedded examples run. The Go suite also covers multi-profile previews and MCP Skill resources. CI samples Linux and Windows amd64 packages. Releases check all six platform combinations.
+Linux CI requires `jq` so the embedded examples run. The Go suite also covers multi-profile previews and MCP Skill resources. CI and releases check archives and MCPB bundles for all six targets. Publishing waits for all six test jobs to pass.
 
 To verify a fresh build, run these commands at the repository root on macOS or Linux. The verifier needs Python 3.9+ and Go. It executes the native binary, so use it only with trusted builds.
 

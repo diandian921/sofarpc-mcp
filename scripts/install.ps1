@@ -81,7 +81,8 @@ if ($ScriptDir) {
 }
 
 # Network path: detect arch.
-$Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture) {
+# PowerShell itself may be running under x64 emulation on Windows ARM64.
+$Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
   "X64"   { "amd64" }
   "Arm64" { "arm64" }
   default { throw "unsupported architecture $($_)" }
