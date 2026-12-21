@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: gomod
+    directory: "/oracletest"
+    schedule:
+      interval: weekly
+    # The oracle tests the current checkout via replace => ../.
+    ignore:
+      - dependency-name: github.com/diandian921/sofarpc-mcp
